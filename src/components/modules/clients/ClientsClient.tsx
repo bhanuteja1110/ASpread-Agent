@@ -9,6 +9,11 @@ import {
   Plus,
 } from "@phosphor-icons/react";
 import { formatISTDate } from "@/lib/domain/dates";
+import {
+  safeFetchJson,
+  validateEmail,
+  validateOptionalPhone,
+} from "@/lib/http/client";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { formatLabel } from "@/lib/utils";
 import type { ClientLead, LeadSource, LeadStatus } from "@/lib/domain/types";
@@ -18,6 +23,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FieldError,
   InlineAlert,
   Input,
   PaginationControls,
@@ -81,6 +87,9 @@ export function ClientsClient({
   const [nextFollowUpAt, setNextFollowUpAt] = useState("");
   const [requirements, setRequirements] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [updatingLeadId, setUpdatingLeadId] = useState<string | null>(null);
+  const [convertingLeadId, setConvertingLeadId] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -115,30 +124,57 @@ export function ClientsClient({
 
   async function handleCreateLead(event: FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setNotice(null);
+
+    const nextErrs: Record<string, string> = {};
+    if (companyName.trim().length < 2) {
+      nextErrs.companyName = "Enter a company name.";
+    }
+    if (contactName.trim().length < 2) {
+      nextErrs.contactName = "Enter a contact name.";
+    }
+    if (contactEmail.trim()) {
+      const emailErr = validateEmail(contactEmail);
+      if (emailErr) nextErrs.contactEmail = emailErr;
+    }
+    const phoneErr = validateOptionalPhone(contactPhone);
+    if (phoneErr) nextErrs.contactPhone = phoneErr;
+    if (requirements.trim().length < 4) {
+      nextErrs.requirements = "Describe the project requirements briefly.";
+    }
+    if (Object.keys(nextErrs).length > 0) {
+      setFieldErrors(nextErrs);
+      return;
+    }
+
+    setFieldErrors({});
     setSubmitting(true);
     try {
-      const res = await fetch("/api/clients", {
+      const result = await safeFetchJson<{ lead?: ClientLead }>("/api/clients", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          companyName,
-          contactName,
-          contactEmail: contactEmail || null,
-          contactPhone: contactPhone || null,
+          companyName: companyName.trim(),
+          contactName: contactName.trim(),
+          contactEmail: contactEmail.trim() || null,
+          contactPhone: contactPhone.trim() || null,
           source,
           assignedUserId: assignedUserId || null,
           nextFollowUpAt: nextFollowUpAt || null,
-          requirements,
+          requirements: requirements.trim(),
         }),
       });
-      const data = (await res.json()) as { lead?: ClientLead; error?: string };
-      if (!res.ok || !data.lead) {
-        setError(data.error ?? "Failed to create client lead.");
+      if (!result.ok || !result.data?.lead) {
+        if (Object.keys(result.fieldErrors).length > 0) {
+          setFieldErrors(result.fieldErrors);
+        }
+        setError(result.error ?? "Failed to save enquiry.");
         return;
       }
-      setLeads((prev) => [data.lead!, ...prev]);
+      const created = result.data.lead;
+      setLeads((prev) => [created, ...prev]);
       setCompanyName("");
       setContactName("");
       setContactEmail("");
@@ -146,11 +182,11 @@ export function ClientsClient({
       setRequirements("");
       setNextFollowUpAt("");
       setShowCreate(false);
-      setNotice(`Added lead for ${data.lead.company_name}.`);
+      setNotice(`Added lead for ${created.company_name}.`);
       notify({
         tone: "success",
-        title: "Lead recorded",
-        description: data.lead.company_name,
+        title: "Enquiry saved",
+        description: created.company_name,
       });
       router.refresh();
     } finally {
@@ -159,55 +195,75 @@ export function ClientsClient({
   }
 
   async function handleStatusChange(leadId: string, status: LeadStatus) {
+    if (updatingLeadId === leadId) return;
     setError(null);
+    setUpdatingLeadId(leadId);
     const snapshot = leads;
     setLeads((prev) =>
       prev.map((l) => (l.id === leadId ? { ...l, status } : l))
     );
-    const res = await fetch(`/api/clients/${leadId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    const data = (await res.json()) as { lead?: ClientLead; error?: string };
-    if (!res.ok || !data.lead) {
-      setLeads(snapshot);
-      setError(data.error ?? "Failed to update lead.");
-      notify({ tone: "error", title: "Lead update failed", description: data.error });
-      return;
+    try {
+      const result = await safeFetchJson<{ lead?: ClientLead }>(
+        `/api/clients/${leadId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status }),
+        }
+      );
+      if (!result.ok || !result.data?.lead) {
+        setLeads(snapshot);
+        const msg = result.error ?? "Failed to update lead.";
+        setError(msg);
+        notify({ tone: "error", title: "Lead update failed", description: msg });
+        return;
+      }
+      const updated = result.data.lead;
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? updated : l)));
+      if (selectedLead?.id === leadId) setSelectedLead(updated);
+      notify({ tone: "success", title: `Lead updated to ${formatLabel(status)}` });
+      router.refresh();
+    } finally {
+      setUpdatingLeadId(null);
     }
-    setLeads((prev) => prev.map((l) => (l.id === leadId ? data.lead! : l)));
-    if (selectedLead?.id === leadId) setSelectedLead(data.lead);
-    notify({ tone: "success", title: `Lead updated to ${formatLabel(status)}` });
-    router.refresh();
   }
 
   async function convertLeadToProject(lead: ClientLead) {
+    if (convertingLeadId === lead.id) return;
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: `${lead.company_name} Delivery`,
-        clientName: lead.company_name,
-        description: lead.requirements,
-        ownerUserId: lead.assigned_user_id,
-        status: "active",
-      }),
-    });
-    const data = (await res.json()) as {
-      project?: { id: string; name: string };
-      error?: string;
-    };
-    if (!res.ok || !data.project) {
-      setError(data.error ?? "Could not convert lead into project.");
-      return;
+    setConvertingLeadId(lead.id);
+    try {
+      const result = await safeFetchJson<{
+        project?: { id: string; name: string };
+      }>("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: `${lead.company_name} Delivery`,
+          clientName: lead.company_name,
+          description: lead.requirements,
+          ownerUserId: lead.assigned_user_id,
+          status: "active",
+        }),
+      });
+      if (!result.ok || !result.data?.project) {
+        const msg = result.error ?? "Could not convert lead into project.";
+        setError(msg);
+        notify({ tone: "error", title: "Conversion failed", description: msg });
+        return;
+      }
+      await handleStatusChange(lead.id, "won");
+      const msg = `Created project "${result.data.project.name}" from won lead.`;
+      setNotice(msg);
+      notify({
+        tone: "success",
+        title: "Lead converted to project",
+        description: result.data.project.name,
+      });
+    } finally {
+      setConvertingLeadId(null);
     }
-    await handleStatusChange(lead.id, "won");
-    const msg = `Created project "${data.project.name}" from won lead.`;
-    setNotice(msg);
-    notify({ tone: "success", title: "Lead converted to project", description: msg });
   }
 
   const safePage = Math.min(
@@ -221,14 +277,8 @@ export function ClientsClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Clients and Enquiries</h1>
-          <p className="body-6 text-neutral-400">
-            Track website enquiries, project requirements, follow up dates, and
-            assigned owners.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Clients</h1>
         {canEdit ? (
           <Button
             variant="primary"
@@ -298,8 +348,8 @@ export function ClientsClient({
       {filtered.length === 0 ? (
         <EmptyState
           icon={<Buildings size={20} />}
-          title="No client enquiries match"
-          description="Log a client lead manually or connect SAI-07-Client-Enquiry from n8n to capture website enquiries automatically."
+          title="No matching enquiries"
+          description="Add a client enquiry to track requirements and follow ups."
         />
       ) : (
         <div className="space-y-4">
@@ -353,7 +403,8 @@ export function ClientsClient({
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <Select
                         aria-label={`Lead status for ${lead.company_name}`}
-                        className="w-44"
+                        className="w-full sm:w-44"
+                        disabled={updatingLeadId === lead.id}
                         value={lead.status}
                         onChange={(e) =>
                           void handleStatusChange(
@@ -381,9 +432,12 @@ export function ClientsClient({
                           <Button
                             size="sm"
                             variant="secondary"
+                            disabled={convertingLeadId === lead.id}
                             onClick={() => void convertLeadToProject(lead)}
                           >
-                            Convert to Project
+                            {convertingLeadId === lead.id
+                              ? "Converting..."
+                              : "Convert to Project"}
                             <ArrowRight size={14} />
                           </Button>
                         ) : null}
@@ -408,10 +462,9 @@ export function ClientsClient({
       <SlideOverDrawer
         open={showCreate && canEdit}
         onClose={() => setShowCreate(false)}
-        title="Log Client Lead or Enquiry"
-        subtitle="Capture incoming client requirements and assign follow up ownership."
+        title="New Client Enquiry"
       >
-        <form onSubmit={handleCreateLead} className="space-y-4">
+        <form noValidate onSubmit={handleCreateLead} className="space-y-4">
           {error ? <InlineAlert tone="error" message={error} /> : null}
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -419,10 +472,15 @@ export function ClientsClient({
             </label>
             <Input
               required
+              aria-invalid={Boolean(fieldErrors.companyName)}
               value={companyName}
-              onChange={(e) => setCompanyName(e.target.value)}
+              onChange={(e) => {
+                setFieldErrors((prev) => ({ ...prev, companyName: "" }));
+                setCompanyName(e.target.value);
+              }}
               placeholder="Apex Commerce Pvt Ltd"
             />
+            <FieldError message={fieldErrors.companyName} />
           </div>
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -430,32 +488,47 @@ export function ClientsClient({
             </label>
             <Input
               required
+              aria-invalid={Boolean(fieldErrors.contactName)}
               value={contactName}
-              onChange={(e) => setContactName(e.target.value)}
+              onChange={(e) => {
+                setFieldErrors((prev) => ({ ...prev, contactName: "" }));
+                setContactName(e.target.value);
+              }}
               placeholder="Priya Nair"
             />
+            <FieldError message={fieldErrors.contactName} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
                 Contact Email
               </label>
               <Input
                 type="email"
+                aria-invalid={Boolean(fieldErrors.contactEmail)}
                 value={contactEmail}
-                onChange={(e) => setContactEmail(e.target.value)}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, contactEmail: "" }));
+                  setContactEmail(e.target.value);
+                }}
                 placeholder="priya@apexcommerce.in"
               />
+              <FieldError message={fieldErrors.contactEmail} />
             </div>
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Phone (E.164)
+                Phone Number (Optional)
               </label>
               <Input
+                aria-invalid={Boolean(fieldErrors.contactPhone)}
                 value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
+                onChange={(e) => {
+                  setFieldErrors((prev) => ({ ...prev, contactPhone: "" }));
+                  setContactPhone(e.target.value);
+                }}
                 placeholder="+919876543210"
               />
+              <FieldError message={fieldErrors.contactPhone} />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -507,10 +580,15 @@ export function ClientsClient({
             <Textarea
               required
               rows={4}
+              aria-invalid={Boolean(fieldErrors.requirements)}
               value={requirements}
-              onChange={(e) => setRequirements(e.target.value)}
+              onChange={(e) => {
+                setFieldErrors((prev) => ({ ...prev, requirements: "" }));
+                setRequirements(e.target.value);
+              }}
               placeholder="Web design, booking workflow, and CRM integration"
             />
+            <FieldError message={fieldErrors.requirements} />
           </div>
           <div className="flex items-center gap-2 pt-2">
             <Button type="submit" variant="primary" disabled={submitting}>
@@ -579,9 +657,12 @@ export function ClientsClient({
               <Button
                 variant="accent"
                 size="sm"
+                disabled={convertingLeadId === selectedLead.id}
                 onClick={() => void convertLeadToProject(selectedLead)}
               >
-                Convert to Active Project
+                {convertingLeadId === selectedLead.id
+                  ? "Converting..."
+                  : "Convert to Active Project"}
                 <ArrowRight size={14} />
               </Button>
             ) : null}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ChatCenteredText, PaperPlaneRight } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type {
   Task,
@@ -18,12 +19,14 @@ import {
   Badge,
   Button,
   Card,
+  FieldError,
   InlineAlert,
   Input,
   Select,
   SurfaceTile,
   Textarea,
 } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/overlays";
 
 const STATUSES: TaskStatus[] = [
   "todo",
@@ -49,6 +52,7 @@ export function TaskDetailClient({
   canReassign: boolean;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
   const [task, setTask] = useState(initialTask);
   const [comments, setComments] = useState(initialComments);
   const [status, setStatus] = useState<TaskStatus>(initialTask.status);
@@ -60,6 +64,7 @@ export function TaskDetailClient({
     initialTask.blocker_reason ?? ""
   );
   const [commentBody, setCommentBody] = useState("");
+  const [commentError, setCommentError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [postingComment, setPostingComment] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +77,7 @@ export function TaskDetailClient({
 
   async function handleSave(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
     setError(null);
     setSavedNotice(null);
     setSaving(true);
@@ -79,24 +85,24 @@ export function TaskDetailClient({
       const payload: Record<string, unknown> = {
         status,
         priority,
-        blockerReason: blockerReason || null,
+        blockerReason: blockerReason.trim() || null,
       };
       if (canReassign) {
         payload.primaryAssigneeId = primaryAssigneeId || null;
       }
 
-      const res = await fetch(`/api/tasks/${task.id}`, {
+      const result = await safeFetchJson<{ task?: Task }>(`/api/tasks/${task.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { task?: Task; error?: string };
-      if (!res.ok || !data.task) {
-        setError(data.error ?? "Failed to update task.");
+      if (!result.ok || !result.data?.task) {
+        setError(result.error ?? "Failed to update task.");
         return;
       }
-      setTask(data.task);
+      setTask(result.data.task);
       setSavedNotice("Task updated.");
+      notify({ tone: "success", title: "Task saved" });
       router.refresh();
     } finally {
       setSaving(false);
@@ -105,25 +111,30 @@ export function TaskDetailClient({
 
   async function handleAddComment(event: FormEvent) {
     event.preventDefault();
-    if (!commentBody.trim()) return;
+    if (postingComment) return;
     setError(null);
+    setCommentError(null);
+    if (!commentBody.trim()) {
+      setCommentError("Write a comment before posting.");
+      return;
+    }
     setPostingComment(true);
     try {
-      const res = await fetch(`/api/tasks/${task.id}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: commentBody }),
-      });
-      const data = (await res.json()) as {
-        comment?: TaskComment;
-        error?: string;
-      };
-      if (!res.ok || !data.comment) {
-        setError(data.error ?? "Failed to post comment.");
+      const result = await safeFetchJson<{ comment?: TaskComment }>(
+        `/api/tasks/${task.id}/comments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: commentBody.trim() }),
+        }
+      );
+      if (!result.ok || !result.data?.comment) {
+        setError(result.error ?? "Failed to post comment.");
         return;
       }
-      setComments((prev) => [...prev, data.comment!]);
+      setComments((prev) => [...prev, result.data!.comment!]);
       setCommentBody("");
+      notify({ tone: "success", title: "Comment posted" });
       router.refresh();
     } finally {
       setPostingComment(false);
@@ -264,14 +275,21 @@ export function TaskDetailClient({
             )}
           </div>
 
-          <form onSubmit={handleAddComment} className="space-y-2">
-            <Textarea
-              rows={2}
-              required
-              value={commentBody}
-              onChange={(e) => setCommentBody(e.target.value)}
-              placeholder="Post a progress update or handoff note..."
-            />
+          <form noValidate onSubmit={handleAddComment} className="space-y-2">
+            <div>
+              <Textarea
+                rows={2}
+                required
+                aria-invalid={Boolean(commentError)}
+                value={commentBody}
+                onChange={(e) => {
+                  setCommentError(null);
+                  setCommentBody(e.target.value);
+                }}
+                placeholder="Post a progress update or handoff note..."
+              />
+              <FieldError message={commentError} />
+            </div>
             <Button
               type="submit"
               variant="secondary"

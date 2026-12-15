@@ -24,7 +24,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           error:
-            "Supabase credentials are not configured on the server yet. Add NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SECRET_KEY in .env.local.",
+            "Workspace setup is unavailable because server database administration credentials are not configured.",
         },
         { status: 503 }
       );

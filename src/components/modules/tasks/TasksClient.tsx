@@ -15,6 +15,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { formatISTDate, formatISTDateTime, isOverdue } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { formatLabel } from "@/lib/utils";
 import type {
@@ -31,6 +32,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FieldError,
   InlineAlert,
   Input,
   PaginationControls,
@@ -106,6 +108,9 @@ export function TasksClient({
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [dueAt, setDueAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Quick Task Detail Drawer state
@@ -149,7 +154,7 @@ export function TasksClient({
     });
   }, [tasks, debouncedSearch, statusFilter, priorityFilter, overdueOnly]);
 
-  function openTaskDrawer(task: Task) {
+  async function openTaskDrawer(task: Task) {
     setActiveTask(task);
     setDrawerStatus(task.status);
     setDrawerPriority(task.priority);
@@ -157,22 +162,20 @@ export function TasksClient({
     setDrawerBlocker(task.blocker_reason ?? "");
     setDrawerComments([]);
     setDrawerAssignees([]);
+    setDrawerError(null);
     setDrawerLoading(true);
-    fetch(`/api/tasks/${task.id}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            task?: Task;
-            assignees?: TaskAssignee[];
-            comments?: TaskComment[];
-          } | null
-        ) => {
-          if (data?.comments) setDrawerComments(data.comments);
-          if (data?.assignees) setDrawerAssignees(data.assignees);
-        }
-      )
-      .finally(() => setDrawerLoading(false));
+    const result = await safeFetchJson<{
+      task?: Task;
+      assignees?: TaskAssignee[];
+      comments?: TaskComment[];
+    }>(`/api/tasks/${task.id}`);
+    setDrawerLoading(false);
+    if (!result.ok) {
+      setDrawerError(result.error ?? "Unable to load task details.");
+      return;
+    }
+    if (result.data?.comments) setDrawerComments(result.data.comments);
+    if (result.data?.assignees) setDrawerAssignees(result.data.assignees);
   }
 
   function toggleExtraAssignee(userId: string) {
@@ -193,28 +196,37 @@ export function TasksClient({
 
   async function handleCreateTask(event: FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
+    setTitleError(null);
+
+    if (title.trim().length < 2) {
+      setTitleError("Enter a task title with at least 2 characters.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const res = await fetch("/api/tasks", {
+      const result = await safeFetchJson<{ task?: Task }>("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title,
-          description: description || null,
+          title: title.trim(),
+          description: description.trim() || null,
           projectId: projectId || null,
           primaryAssigneeId: primaryAssigneeId || null,
           assigneeIds: extraAssigneeIds,
           priority,
-          dueAt: dueAt || null,
+          dueAt: dueAt.trim() || null,
         }),
       });
-      const data = (await res.json()) as { task?: Task; error?: string };
-      if (!res.ok || !data.task) {
-        setError(data.error ?? "Failed to create task.");
+      if (!result.ok || !result.data?.task) {
+        if (result.fieldErrors.title) setTitleError(result.fieldErrors.title);
+        setError(result.error ?? "Failed to create task.");
         return;
       }
-      setTasks((prev) => [data.task!, ...prev]);
+      const created = result.data.task;
+      setTasks((prev) => [created, ...prev]);
       setTitle("");
       setDescription("");
       setExtraAssigneeIds([]);
@@ -223,56 +235,55 @@ export function TasksClient({
       notify({
         tone: "success",
         title: "Task created",
-        description: data.task.title,
+        description: created.title,
       });
       router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error.");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function quickStatusUpdate(taskId: string, nextStatus: TaskStatus) {
+    if (updatingTaskId === taskId) return;
     setError(null);
+    setUpdatingTaskId(taskId);
     const snapshot = tasks;
     setTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t))
     );
     try {
-      const res = await fetch(`/api/tasks/${taskId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = (await res.json()) as { task?: Task; error?: string };
-      if (!res.ok || !data.task) {
+      const result = await safeFetchJson<{ task?: Task }>(
+        `/api/tasks/${taskId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!result.ok || !result.data?.task) {
         setTasks(snapshot);
-        setError(data.error ?? "Could not update task status.");
-        notify({
-          tone: "error",
-          title: "Update failed",
-          description: data.error ?? "Status change rejected.",
-        });
+        const msg = result.error ?? "Could not update task status.";
+        setError(msg);
+        notify({ tone: "error", title: "Update failed", description: msg });
         return;
       }
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? data.task! : t)));
+      const updated = result.data.task;
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
       if (activeTask?.id === taskId) {
-        setActiveTask(data.task);
+        setActiveTask(updated);
       }
       notify({
         tone: "success",
         title: `Moved to ${formatLabel(nextStatus)}`,
       });
       router.refresh();
-    } catch {
-      setTasks(snapshot);
-      setError("Network error while updating task status.");
+    } finally {
+      setUpdatingTaskId(null);
     }
   }
 
   async function handleBulkStatus(nextStatus: TaskStatus) {
-    if (selectedIds.length === 0) return;
+    if (selectedIds.length === 0 || bulkBusy) return;
     setBulkBusy(true);
     const snapshot = tasks;
     const targetIds = [...selectedIds];
@@ -284,12 +295,12 @@ export function TasksClient({
     try {
       const results = await Promise.all(
         targetIds.map(async (id) => {
-          const res = await fetch(`/api/tasks/${id}`, {
+          const res = await safeFetchJson<{ task?: Task }>(`/api/tasks/${id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ status: nextStatus }),
           });
-          return res.ok ? ((await res.json()) as { task?: Task }).task : null;
+          return res.ok ? res.data?.task ?? null : null;
         })
       );
       const failures = results.filter((r) => !r).length;
@@ -297,8 +308,8 @@ export function TasksClient({
         setTasks(snapshot);
         notify({
           tone: "error",
-          title: `Bulk update incomplete`,
-          description: `${failures} task(s) could not be updated and changes were rolled back.`,
+          title: "Bulk update incomplete",
+          description: `${failures} task(s) could not be updated and changes were reverted.`,
         });
         return;
       }
@@ -319,35 +330,35 @@ export function TasksClient({
 
   async function handleDrawerSave(event: FormEvent) {
     event.preventDefault();
-    if (!activeTask) return;
+    if (!activeTask || drawerSaving) return;
     setDrawerSaving(true);
+    setDrawerError(null);
     try {
       const payload: Record<string, unknown> = {
         status: drawerStatus,
         priority: drawerPriority,
-        blockerReason: drawerBlocker || null,
+        blockerReason: drawerBlocker.trim() || null,
       };
       if (canCreateAndAssign) {
         payload.primaryAssigneeId = drawerAssigneeId || null;
       }
-      const res = await fetch(`/api/tasks/${activeTask.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json()) as { task?: Task; error?: string };
-      if (!res.ok || !data.task) {
-        notify({
-          tone: "error",
-          title: "Save failed",
-          description: data.error ?? "Could not save task updates.",
-        });
+      const result = await safeFetchJson<{ task?: Task }>(
+        `/api/tasks/${activeTask.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (!result.ok || !result.data?.task) {
+        const msg = result.error ?? "Could not save task updates.";
+        setDrawerError(msg);
+        notify({ tone: "error", title: "Save failed", description: msg });
         return;
       }
-      setTasks((prev) =>
-        prev.map((t) => (t.id === data.task!.id ? data.task! : t))
-      );
-      setActiveTask(data.task);
+      const updated = result.data.task;
+      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setActiveTask(updated);
       notify({ tone: "success", title: "Task saved" });
       router.refresh();
     } finally {
@@ -357,27 +368,25 @@ export function TasksClient({
 
   async function handleDrawerComment(event: FormEvent) {
     event.preventDefault();
-    if (!activeTask || !commentBody.trim()) return;
+    if (!activeTask || !commentBody.trim() || postingComment) return;
     setPostingComment(true);
+    setDrawerError(null);
     try {
-      const res = await fetch(`/api/tasks/${activeTask.id}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ body: commentBody }),
-      });
-      const data = (await res.json()) as {
-        comment?: TaskComment;
-        error?: string;
-      };
-      if (!res.ok || !data.comment) {
-        notify({
-          tone: "error",
-          title: "Comment failed",
-          description: data.error ?? "Could not post comment.",
-        });
+      const result = await safeFetchJson<{ comment?: TaskComment }>(
+        `/api/tasks/${activeTask.id}/comments`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ body: commentBody.trim() }),
+        }
+      );
+      if (!result.ok || !result.data?.comment) {
+        const msg = result.error ?? "Could not post comment.";
+        setDrawerError(msg);
+        notify({ tone: "error", title: "Comment failed", description: msg });
         return;
       }
-      setDrawerComments((prev) => [...prev, data.comment!]);
+      setDrawerComments((prev) => [...prev, result.data!.comment!]);
       setCommentBody("");
       notify({ tone: "success", title: "Comment added" });
       router.refresh();
@@ -397,14 +406,8 @@ export function TasksClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Tasks</h1>
-          <p className="body-6 text-neutral-400">
-            Assign deliverables, monitor blockers, switch between list and board
-            views, and inspect details in IST.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Tasks</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs<"list" | "board">
@@ -449,7 +452,7 @@ export function TasksClient({
             className="pl-9"
           />
         </div>
-        <div className="w-40">
+        <div className="w-full sm:w-40">
           <Select
             aria-label="Filter status"
             value={statusFilter}
@@ -466,7 +469,7 @@ export function TasksClient({
             ))}
           </Select>
         </div>
-        <div className="w-36">
+        <div className="w-full sm:w-36">
           <Select
             aria-label="Filter priority"
             value={priorityFilter}
@@ -543,7 +546,7 @@ export function TasksClient({
         <EmptyState
           icon={<CheckSquare size={20} />}
           title="No tasks match current filters"
-          description="Create a task or ask ASpread AI Assistant to create and assign tasks using natural language."
+          description="Create a task or ask Assistant to create and assign one."
           action={
             canCreateAndAssign ? (
               <Button
@@ -621,9 +624,10 @@ export function TasksClient({
                   <Badge tone={taskStatusTone(task.status)}>
                     {formatLabel(task.status)}
                   </Badge>
-                  <div className="w-36">
+                  <div className="w-full sm:w-36">
                     <Select
                       aria-label={`Change status for ${task.title}`}
+                      disabled={updatingTaskId === task.id}
                       value={task.status}
                       onChange={(e) =>
                         void quickStatusUpdate(
@@ -724,6 +728,7 @@ export function TasksClient({
                           <Select
                             aria-label={`Move ${task.title}`}
                             className="py-1 text-xs"
+                            disabled={updatingTaskId === task.id}
                             value={task.status}
                             onChange={(e) =>
                               void quickStatusUpdate(
@@ -753,10 +758,9 @@ export function TasksClient({
       <SlideOverDrawer
         open={showCreate && canCreateAndAssign}
         onClose={() => setShowCreate(false)}
-        title="Create Operational Task"
-        subtitle="Assign a team member, set priority, and link a studio project."
+        title="New Task"
       >
-        <form onSubmit={handleCreateTask} className="space-y-4">
+        <form noValidate onSubmit={handleCreateTask} className="space-y-4">
           {error ? <InlineAlert tone="error" message={error} /> : null}
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -764,10 +768,15 @@ export function TasksClient({
             </label>
             <Input
               required
+              aria-invalid={Boolean(titleError)}
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Finish homepage hero section and QA"
+              onChange={(e) => {
+                setTitleError(null);
+                setTitle(e.target.value);
+              }}
+              placeholder="Finish homepage hero section"
             />
+            <FieldError message={titleError} />
           </div>
 
           <div>
@@ -899,6 +908,7 @@ export function TasksClient({
       >
         {activeTask ? (
           <div className="space-y-5">
+            {drawerError ? <InlineAlert tone="error" message={drawerError} /> : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={taskStatusTone(activeTask.status)}>

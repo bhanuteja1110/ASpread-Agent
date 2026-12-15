@@ -12,6 +12,11 @@ import {
   UsersThree,
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
+import {
+  safeFetchJson,
+  validateEmail,
+  validateOptionalPhone,
+} from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type {
   Invitation,
@@ -23,6 +28,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FieldError,
   InlineAlert,
   Input,
   Select,
@@ -77,10 +83,14 @@ export function TeamClient({
   const [tgChatId, setTgChatId] = useState("");
   const [tgUsername, setTgUsername] = useState("");
   const [tgMessage, setTgMessage] = useState(
-    "Hello from ASpread AI! Your Telegram operations channel is connected."
+    "Hello from ASpread AI! Your Telegram channel is connected."
   );
 
   const [busy, setBusy] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [testingUserId, setTestingUserId] = useState<string | null>(null);
+  const [inviteErrors, setInviteErrors] = useState<Record<string, string>>({});
+  const [tgFieldError, setTgFieldError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -105,43 +115,62 @@ export function TeamClient({
 
   async function handleCreateInvite(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setError(null);
     setNotice(null);
     setGeneratedInviteUrl(null);
+
+    const nextErrs: Record<string, string> = {};
+    if (inviteName.trim().length < 2) {
+      nextErrs.fullName = "Enter the team member's full name.";
+    }
+    const emailErr = validateEmail(inviteEmail);
+    if (emailErr) nextErrs.email = emailErr;
+    const phoneErr = validateOptionalPhone(invitePhone);
+    if (phoneErr) nextErrs.phoneE164 = phoneErr;
+
+    if (Object.keys(nextErrs).length > 0) {
+      setInviteErrors(nextErrs);
+      return;
+    }
+
+    setInviteErrors({});
     setBusy(true);
     try {
-      const res = await fetch("/api/team/invite", {
+      const result = await safeFetchJson<{
+        invitation?: Invitation;
+        inviteUrl?: string;
+      }>("/api/team/invite", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: inviteEmail,
-          fullName: inviteName,
+          email: inviteEmail.trim(),
+          fullName: inviteName.trim(),
           role: inviteRole,
-          jobTitle: inviteTitle || null,
-          phoneE164: invitePhone || null,
+          jobTitle: inviteTitle.trim() || null,
+          phoneE164: invitePhone.trim() || null,
         }),
       });
-      const data = (await res.json()) as {
-        invitation?: Invitation;
-        inviteUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.invitation) {
-        setError(data.error ?? "Could not create invitation.");
+      if (!result.ok || !result.data?.invitation) {
+        if (Object.keys(result.fieldErrors).length > 0) {
+          setInviteErrors(result.fieldErrors);
+        }
+        setError(result.error ?? "Could not create invitation.");
         return;
       }
-      setInvitations((prev) => [data.invitation!, ...prev]);
-      setGeneratedInviteUrl(data.inviteUrl ?? null);
+      const created = result.data.invitation;
+      setInvitations((prev) => [created, ...prev]);
+      setGeneratedInviteUrl(result.data.inviteUrl ?? null);
       setInviteEmail("");
       setInviteName("");
       setInviteTitle("");
       setInvitePhone("");
       setInviteOpen(false);
-      setNotice("Invitation created. Share the one time onboarding link below.");
+      setNotice("Invitation created. Share the onboarding link below.");
       notify({
         tone: "success",
         title: "Invitation created",
-        description: data.invitation.email,
+        description: created.email,
       });
       router.refresh();
     } finally {
@@ -150,98 +179,114 @@ export function TeamClient({
   }
 
   async function handleRoleChange(userId: string, role: MemberRole) {
+    if (updatingUserId === userId) return;
     setError(null);
     setNotice(null);
+    setUpdatingUserId(userId);
     const snapshot = members;
     setMembers((prev) =>
       prev.map((m) => (m.userId === userId ? { ...m, role } : m))
     );
-    const res = await fetch("/api/team", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, role }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setMembers(snapshot);
-      setError(data.error ?? "Failed to update role.");
-      notify({ tone: "error", title: "Role change blocked", description: data.error });
-      return;
+    try {
+      const result = await safeFetchJson("/api/team", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, role }),
+      });
+      if (!result.ok) {
+        setMembers(snapshot);
+        const msg = result.error ?? "Failed to update role.";
+        setError(msg);
+        notify({ tone: "error", title: "Role change blocked", description: msg });
+        return;
+      }
+      setNotice("Updated member role.");
+      notify({ tone: "success", title: `Role changed to ${formatLabel(role)}` });
+      router.refresh();
+    } finally {
+      setUpdatingUserId(null);
     }
-    setNotice("Updated member role.");
-    notify({ tone: "success", title: `Role changed to ${formatLabel(role)}` });
-    router.refresh();
   }
 
   async function handleToggleActive(userId: string, isActive: boolean) {
+    if (updatingUserId === userId) return;
     setError(null);
     setNotice(null);
+    setUpdatingUserId(userId);
     const snapshot = members;
     setMembers((prev) =>
       prev.map((m) => (m.userId === userId ? { ...m, isActive } : m))
     );
-    const res = await fetch("/api/team", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId, isActive }),
-    });
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setMembers(snapshot);
-      setError(data.error ?? "Failed to update member status.");
-      notify({ tone: "error", title: "Update failed", description: data.error });
-      return;
+    try {
+      const result = await safeFetchJson("/api/team", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, isActive }),
+      });
+      if (!result.ok) {
+        setMembers(snapshot);
+        const msg = result.error ?? "Failed to update member status.";
+        setError(msg);
+        notify({ tone: "error", title: "Update failed", description: msg });
+        return;
+      }
+      notify({
+        tone: "success",
+        title: isActive ? "Member reactivated" : "Member deactivated",
+      });
+      router.refresh();
+    } finally {
+      setUpdatingUserId(null);
     }
-    notify({
-      tone: "success",
-      title: isActive ? "Member reactivated" : "Member deactivated",
-    });
-    router.refresh();
   }
 
   async function handleRegisterAndVerifyTelegram(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
     setError(null);
     setNotice(null);
+    setTgFieldError(null);
+
     const member = members.find((m) => m.userId === tgMemberId);
     if (!member) {
-      setError("Select a studio member.");
+      setError("Select a team member.");
       return;
     }
     if (!tgChatId.trim() && !tgUsername.trim()) {
-      setError("Enter a Telegram Chat ID or @username.");
+      setTgFieldError("Enter a Telegram @username or numeric Chat ID.");
       return;
     }
+
     setBusy(true);
     try {
-      const res = await fetch("/api/telegram/contacts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          userId: member.userId,
-          telegramChatId: tgChatId.trim() || null,
-          telegramUsername: tgUsername.trim() || null,
-          displayName: member.fullName,
-          isVerified: true,
-          optedIn: true,
-        }),
-      });
-      const data = (await res.json()) as {
-        contact?: TelegramContact;
-        error?: string;
-      };
-      if (!res.ok || !data.contact) {
-        setError(data.error ?? "Could not save Telegram contact.");
+      const result = await safeFetchJson<{ contact?: TelegramContact }>(
+        "/api/telegram/contacts",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            userId: member.userId,
+            telegramChatId: tgChatId.trim() || null,
+            telegramUsername: tgUsername.trim() || null,
+            displayName: member.fullName,
+            isVerified: true,
+            optedIn: true,
+          }),
+        }
+      );
+      if (!result.ok || !result.data?.contact) {
+        setError(result.error ?? "Could not save Telegram contact.");
         return;
       }
+      const savedContact = result.data.contact;
       setMembers((prev) =>
         prev.map((m) =>
           m.userId === member.userId
-            ? { ...m, telegramContact: data.contact! }
+            ? { ...m, telegramContact: savedContact }
             : m
         )
       );
-      setNotice(`Registered and verified Telegram for ${member.fullName}.`);
+      setNotice(`Saved Telegram details for ${member.fullName}.`);
       notify({
         tone: "success",
         title: "Telegram contact saved",
@@ -256,38 +301,39 @@ export function TeamClient({
   }
 
   async function handleSendTestTelegram(userId: string) {
+    if (testingUserId === userId) return;
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/telegram/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        recipientUserId: userId,
-        body: tgMessage,
-      }),
-    });
-    const data = (await res.json()) as {
-      ok?: boolean;
-      deliveryMode?: string;
-      status?: string;
-      error?: string;
-    };
-    if (!res.ok || !data.ok) {
-      setError(data.error ?? "Telegram test send failed.");
-      notify({
-        tone: "error",
-        title: "Telegram send failed",
-        description: data.error,
+    setTestingUserId(userId);
+    try {
+      const result = await safeFetchJson<{
+        ok?: boolean;
+        deliveryMode?: string;
+        status?: string;
+      }>("/api/telegram/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipientUserId: userId,
+          body: tgMessage.trim() || "Hello from ASpread AI.",
+        }),
       });
-      return;
+      if (!result.ok || !result.data?.ok) {
+        const msg = result.error ?? "Unable to send Telegram message.";
+        setError(msg);
+        notify({ tone: "error", title: "Message failed", description: msg });
+        return;
+      }
+      const msg =
+        result.data.deliveryMode === "mock"
+          ? "Test message logged (Telegram sandbox mode)."
+          : "Test message sent via Telegram.";
+      setNotice(msg);
+      notify({ tone: "success", title: "Message sent", description: msg });
+      router.refresh();
+    } finally {
+      setTestingUserId(null);
     }
-    const msg =
-      data.deliveryMode === "mock"
-        ? "Simulated Telegram message logged in development mock mode."
-        : "Telegram message sent via official Bot API.";
-    setNotice(msg);
-    notify({ tone: "success", title: "Telegram notification sent", description: msg });
-    router.refresh();
   }
 
   const verifiedCount = members.filter(
@@ -297,14 +343,8 @@ export function TeamClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Team Management</h1>
-          <p className="body-6 text-neutral-400">
-            Manage studio roles, invitation only onboarding, workload, and
-            verified Telegram employee accounts.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Team</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone="neutral">
@@ -335,7 +375,7 @@ export function TeamClient({
         <SurfaceTile className="animate-aspread-scale flex flex-wrap items-center justify-between gap-3 border-blue-500/40">
           <div className="min-w-0 flex-1 space-y-1">
             <p className="caption-3 text-blue-300">
-              One Time Employee Onboarding Link
+              Employee Onboarding Link
             </p>
             <p className="font-mono text-xs break-all text-white">
               {generatedInviteUrl}
@@ -357,7 +397,7 @@ export function TeamClient({
         <div className="flex items-center gap-2">
           <UsersThree size={18} className="text-blue-400" />
           <h2 className="title-3 text-white">
-            Studio Roster ({members.length})
+            Members ({members.length})
           </h2>
         </div>
 
@@ -411,6 +451,7 @@ export function TeamClient({
                       <Select
                         aria-label={`Role for ${member.fullName}`}
                         className="w-32"
+                        disabled={updatingUserId === member.userId}
                         value={member.role}
                         onChange={(e) =>
                           void handleRoleChange(
@@ -432,10 +473,15 @@ export function TeamClient({
                       <Button
                         size="sm"
                         variant="secondary"
+                        disabled={testingUserId === member.userId}
                         onClick={() => void handleSendTestTelegram(member.userId)}
                       >
                         <PaperPlaneTilt size={14} />
-                        {telegramMockMode ? "Test TG (Mock)" : "Send TG Test"}
+                        {testingUserId === member.userId
+                          ? "Sending..."
+                          : telegramMockMode
+                            ? "Send Test"
+                            : "Send Message"}
                       </Button>
                     ) : null}
 
@@ -443,6 +489,7 @@ export function TeamClient({
                       <Button
                         size="sm"
                         variant={member.isActive ? "danger" : "secondary"}
+                        disabled={updatingUserId === member.userId}
                         onClick={() =>
                           void handleToggleActive(
                             member.userId,
@@ -467,10 +514,11 @@ export function TeamClient({
             <div className="flex items-center gap-2">
               <TelegramLogo size={18} className="text-sky-400" />
               <h2 className="title-3 text-white">
-                Register and Verify Employee Telegram
+                Connect Employee Telegram
               </h2>
             </div>
             <form
+              noValidate
               onSubmit={handleRegisterAndVerifyTelegram}
               className="space-y-3"
             >
@@ -492,34 +540,43 @@ export function TeamClient({
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="caption-4 mb-1 block text-neutral-300">
-                    Telegram @username
+                    Telegram Username
                   </label>
                   <Input
+                    aria-invalid={Boolean(tgFieldError)}
                     value={tgUsername}
-                    onChange={(e) => setTgUsername(e.target.value)}
+                    onChange={(e) => {
+                      setTgFieldError(null);
+                      setTgUsername(e.target.value);
+                    }}
                     placeholder="@rahul_dev"
                   />
                 </div>
                 <div>
                   <label className="caption-4 mb-1 block text-neutral-300">
-                    Numeric Chat ID (Optional if @username given)
+                    Chat ID (Optional)
                   </label>
                   <Input
+                    aria-invalid={Boolean(tgFieldError)}
                     value={tgChatId}
-                    onChange={(e) => setTgChatId(e.target.value)}
+                    onChange={(e) => {
+                      setTgFieldError(null);
+                      setTgChatId(e.target.value);
+                    }}
                     placeholder="123456789"
                   />
                 </div>
               </div>
+              <FieldError message={tgFieldError} />
               <p className="caption-5 text-neutral-400">
-                If you save only a Telegram @username, the employee sends{" "}
+                After saving a username, have the employee send{" "}
                 <span className="font-mono text-white">/start</span> to{" "}
                 <span className="font-mono text-blue-300">@aspread1_bot</span>{" "}
-                once to link their numeric chat_id automatically.
+                to complete linking.
               </p>
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
-                  Test Notification Preview
+                  Test Message Text
                 </label>
                 <Input
                   value={tgMessage}
@@ -528,7 +585,7 @@ export function TeamClient({
               </div>
               <Button type="submit" variant="primary" size="sm" disabled={busy}>
                 <CheckCircle size={15} />
-                Verify and Save Telegram Contact
+                {busy ? "Saving..." : "Save Telegram Contact"}
               </Button>
             </form>
           </Card>
@@ -570,10 +627,9 @@ export function TeamClient({
       <SlideOverDrawer
         open={inviteOpen && canManageTeam}
         onClose={() => setInviteOpen(false)}
-        title="Invite Studio Member"
-        subtitle="Generates a one time, hashed onboarding URL on your domain."
+        title="Invite Member"
       >
-        <form onSubmit={handleCreateInvite} className="space-y-4">
+        <form noValidate onSubmit={handleCreateInvite} className="space-y-4">
           {error ? <InlineAlert tone="error" message={error} /> : null}
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -581,10 +637,15 @@ export function TeamClient({
             </label>
             <Input
               required
+              aria-invalid={Boolean(inviteErrors.fullName)}
               value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
+              onChange={(e) => {
+                setInviteErrors((prev) => ({ ...prev, fullName: "" }));
+                setInviteName(e.target.value);
+              }}
               placeholder="Rahul Sharma"
             />
+            <FieldError message={inviteErrors.fullName} />
           </div>
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -593,12 +654,17 @@ export function TeamClient({
             <Input
               type="email"
               required
+              aria-invalid={Boolean(inviteErrors.email)}
               value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
+              onChange={(e) => {
+                setInviteErrors((prev) => ({ ...prev, email: "" }));
+                setInviteEmail(e.target.value);
+              }}
               placeholder="rahul@aspread.studio"
             />
+            <FieldError message={inviteErrors.email} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
                 Role
@@ -618,13 +684,18 @@ export function TeamClient({
             </div>
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Number (E.164, Optional)
+                Phone Number (Optional)
               </label>
               <Input
+                aria-invalid={Boolean(inviteErrors.phoneE164)}
                 value={invitePhone}
-                onChange={(e) => setInvitePhone(e.target.value)}
+                onChange={(e) => {
+                  setInviteErrors((prev) => ({ ...prev, phoneE164: "" }));
+                  setInvitePhone(e.target.value);
+                }}
                 placeholder="+919876543210"
               />
+              <FieldError message={inviteErrors.phoneE164} />
             </div>
           </div>
           <div>

@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ASpread AI Operations Platform",
+  title: "ASpread AI",
   description:
-    "Internal AI operations assistant for ASpread Studio across web text chat and official Telegram Bot API.",
+    "Workspace operations platform for ASpread Studio projects, tasks, team coordination, clients, and reporting.",
 };
 
 export default function RootLayout({

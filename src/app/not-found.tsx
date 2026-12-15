@@ -8,15 +8,14 @@ export default function NotFoundPage() {
       id="main-content"
       className="flex min-h-screen items-center justify-center bg-[#181818] p-4"
     >
-      <Card className="max-w-md space-y-4 text-center">
+      <Card className="w-full max-w-md space-y-4 text-center">
         <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[#313131] bg-[#272727] text-blue-400">
           <Compass size={20} />
         </div>
         <div className="space-y-1">
-          <h1 className="heading-5 text-white">Page Not Found</h1>
+          <h1 className="heading-5 text-white">Page not found</h1>
           <p className="body-6 text-neutral-400">
-            The requested ASpread AI route does not exist or you do not have
-            access to view it.
+            This page does not exist or is outside your workspace access.
           </p>
         </div>
         <Link

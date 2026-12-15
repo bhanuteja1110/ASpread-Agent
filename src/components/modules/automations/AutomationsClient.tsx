@@ -12,6 +12,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type { AutomationConfig, AutomationRun } from "@/lib/domain/types";
 import {
@@ -65,6 +66,7 @@ export function AutomationsClient({
   }, [initialRuns, runFilter]);
 
   async function toggleWorkflow(workflowCode: string, nextEnabled: boolean) {
+    if (busyCode) return;
     setError(null);
     setNotice(null);
     setBusyCode(workflowCode);
@@ -75,29 +77,30 @@ export function AutomationsClient({
       )
     );
     try {
-      const res = await fetch("/api/automations", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflowCode, isEnabled: nextEnabled }),
-      });
-      const data = (await res.json()) as {
-        config?: AutomationConfig;
-        error?: string;
-      };
-      if (!res.ok || !data.config) {
+      const result = await safeFetchJson<{ config?: AutomationConfig }>(
+        "/api/automations",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workflowCode, isEnabled: nextEnabled }),
+        }
+      );
+      if (!result.ok || !result.data?.config) {
         setConfigs(snapshot);
-        setError(data.error ?? "Could not update workflow setting.");
+        const msg = result.error ?? "Could not update workflow setting.";
+        setError(msg);
         notify({
           tone: "error",
-          title: "Workflow toggle failed",
-          description: data.error,
+          title: "Workflow update failed",
+          description: msg,
         });
         return;
       }
+      const updated = result.data.config;
       setConfigs((prev) =>
-        prev.map((c) => (c.workflow_code === workflowCode ? data.config! : c))
+        prev.map((c) => (c.workflow_code === workflowCode ? updated : c))
       );
-      const msg = `${workflowCode} ${nextEnabled ? "enabled" : "paused"}.`;
+      const msg = `${updated.name || workflowCode} ${nextEnabled ? "enabled" : "paused"}.`;
       setNotice(msg);
       notify({ tone: "success", title: msg });
       router.refresh();
@@ -107,28 +110,25 @@ export function AutomationsClient({
   }
 
   async function runWorkflowNow(workflowCode: string) {
+    if (busyCode) return;
     setError(null);
     setNotice(null);
     setBusyCode(workflowCode);
     try {
-      const res = await fetch("/api/automations", {
+      const result = await safeFetchJson<{ ok?: boolean }>("/api/automations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workflowCode }),
       });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Manual workflow run failed.");
-        notify({
-          tone: "error",
-          title: "Execution failed",
-          description: data.error,
-        });
+      if (!result.ok) {
+        const msg = result.error ?? "Workflow check failed.";
+        setError(msg);
+        notify({ tone: "error", title: "Execution failed", description: msg });
         return;
       }
-      const msg = `${workflowCode} executed and logged.`;
+      const msg = `${workflowCode} executed cleanly.`;
       setNotice(msg);
-      notify({ tone: "success", title: "Workflow ran cleanly", description: msg });
+      notify({ tone: "success", title: "Workflow completed", description: msg });
       router.refresh();
     } finally {
       setBusyCode(null);
@@ -139,32 +139,26 @@ export function AutomationsClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="heading-4 text-white">n8n Automations</h1>
-            <Badge tone={n8nConfigured ? "green" : "amber"}>
-              {n8nConfigured ? "HMAC Secret Active" : "n8n Secret Unset"}
-            </Badge>
-            <Badge tone="neutral">
-              Active:{" "}
-              <span className="font-mono">
-                {enabledCount}/{configs.length}
-              </span>
-            </Badge>
-          </div>
-          <p className="body-6 text-neutral-400">
-            Manage SAI workflow schedules, toggle webhook controls, run checks
-            manually, and inspect execution payloads in IST.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="heading-4 text-white">Automations</h1>
+          <Badge tone={n8nConfigured ? "green" : "amber"}>
+            {n8nConfigured ? "Connected" : "Webhook Unset"}
+          </Badge>
+          <Badge tone="neutral">
+            Active:{" "}
+            <span className="font-mono">
+              {enabledCount}/{configs.length}
+            </span>
+          </Badge>
         </div>
       </div>
 
       {!n8nConfigured ? (
         <InlineAlert
           tone="warning"
-          title="External n8n Webhook Secret Required"
-          message="Set N8N_INTERNAL_WEBHOOK_SECRET in .env.local and import the JSON exports from n8n/workflows/ into your n8n instance to authenticate automated webhook callbacks."
+          title="Automation Webhook Not Connected"
+          message="Configure the automation webhook secret in environment settings before enabling external workflow triggers."
         />
       ) : null}
 

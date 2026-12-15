@@ -93,7 +93,7 @@ export function OverviewAnalyticsClient({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <CalendarBlank size={16} className="text-blue-400" />
-          <span className="title-4 text-white">Operational Pulse</span>
+          <span className="title-4 text-white">Summary</span>
         </div>
         <SegmentedTabs<DateWindow>
           value={windowFilter}
@@ -132,7 +132,7 @@ export function OverviewAnalyticsClient({
         <KpiTile
           label="Overdue Tasks"
           value={stats.overdueTasks}
-          hint="Past UTC deadline"
+          hint="Past due date"
           tone={stats.overdueTasks > 0 ? "red" : "neutral"}
           icon={<Warning size={18} className="text-red-400" />}
         />
@@ -148,9 +148,9 @@ export function OverviewAnalyticsClient({
       <div className="grid gap-4 lg:grid-cols-5">
         <Card interactive className="flex flex-col justify-between gap-4 lg:col-span-2">
           <div className="space-y-1">
-            <h2 className="title-3 text-white">Completion Health</h2>
+            <h2 className="title-3 text-white">Completion Rate</h2>
             <p className="caption-5 text-neutral-400">
-              Live task throughput derived from Supabase records.
+              Completed versus total tasks
             </p>
           </div>
           <CompletionRingChart
@@ -184,9 +184,9 @@ export function OverviewAnalyticsClient({
         <Card interactive className="space-y-4 lg:col-span-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="title-3 text-white">Task Status Distribution</h2>
+              <h2 className="title-3 text-white">Tasks by Status</h2>
               <p className="caption-5 text-neutral-400">
-                Active queue balance across execution stages.
+                Current workload across stages
               </p>
             </div>
           </div>

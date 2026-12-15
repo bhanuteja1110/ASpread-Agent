@@ -11,7 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
-import { cn, formatLabel } from "@/lib/utils";
+import { cn, formatActionName, formatLabel } from "@/lib/utils";
 import type {
   ActionLog,
   Approval,
@@ -89,13 +89,7 @@ export function ActivityClient({
 
   return (
     <div className="space-y-5">
-      <div className="space-y-1">
-        <h1 className="heading-4 text-white">Activity and Audit Trail</h1>
-        <p className="body-6 text-neutral-400">
-          Immutable log of user actions, AI tool calls, Telegram events, and
-          owner approvals formatted in IST.
-        </p>
-      </div>
+      <h1 className="heading-4 text-white">Activity</h1>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedTabs<TabKey>
@@ -145,7 +139,7 @@ export function ActivityClient({
             />
           </div>
           {tab === "actions" ? (
-            <div className="w-44">
+            <div className="w-full sm:w-44">
               <Select
                 aria-label="Filter channel"
                 value={channelFilter}
@@ -156,9 +150,9 @@ export function ActivityClient({
               >
                 <option value="all">All Channels</option>
                 <option value="web">Web</option>
-                <option value="ai_assistant">AI Assistant</option>
+                <option value="ai_assistant">Assistant</option>
                 <option value="telegram">Telegram</option>
-                <option value="n8n">n8n</option>
+                <option value="n8n">Automations</option>
                 <option value="system">System</option>
               </Select>
             </div>
@@ -170,8 +164,8 @@ export function ActivityClient({
         filteredActions.length === 0 ? (
           <EmptyState
             icon={<ClockCounterClockwise size={20} />}
-            title="No actions match filter"
-            description="Operations performed via web dashboard, AI Assistant, Telegram, or n8n will appear here."
+            title="No matching activity"
+            description="Recorded actions across the workspace will appear here."
           />
         ) : (
           <div className="space-y-4">
@@ -214,8 +208,8 @@ export function ActivityClient({
                                 className="text-neutral-400"
                               />
                             )}
-                            <span className="font-mono text-xs text-white">
-                              {log.action_name}
+                            <span className="body-5 text-white">
+                              {formatActionName(log.action_name)}
                             </span>
                             <Badge tone="neutral">
                               {formatLabel(log.actor_channel)}

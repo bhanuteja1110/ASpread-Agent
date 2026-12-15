@@ -13,6 +13,7 @@ import {
   TelegramLogo,
 } from "@phosphor-icons/react";
 import { formatLabel } from "@/lib/utils";
+import { safeFetchJson, validateTimeHHMM } from "@/lib/http/client";
 import type {
   AIPermission,
   AIToolName,
@@ -28,6 +29,7 @@ import {
   Badge,
   Button,
   Card,
+  FieldError,
   InlineAlert,
   Input,
   SegmentedTabs,
@@ -103,6 +105,8 @@ export function SettingsClient({
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const [saving, setSaving] = useState(false);
+  const [updatingPermKey, setUpdatingPermKey] = useState<string | null>(null);
+  const [timeError, setTimeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -125,59 +129,48 @@ export function SettingsClient({
   }
 
   async function runLiveCheck() {
+    if (probing) return;
     setError(null);
     setNotice(null);
     setProbing(true);
     try {
-      const res = await fetch("/api/integrations/health", { method: "POST" });
-      const data = (await res.json()) as IntegrationHealthReport & {
-        error?: string;
-      };
-      if (!res.ok || !data.items) {
-        setError(data.error ?? "Failed to run live integration checks.");
+      const result = await safeFetchJson<IntegrationHealthReport>(
+        "/api/integrations/health",
+        { method: "POST" }
+      );
+      if (!result.ok || !result.data?.items) {
+        setError(result.error ?? "Failed to run live integration checks.");
         return;
       }
-      setHealthReport(data);
-      const msg = `Live integration health check completed (${data.overallState}).`;
+      setHealthReport(result.data);
+      const msg = `Live check completed (${result.data.overallState}).`;
       setNotice(msg);
-      notify({ tone: "success", title: "Health probe complete", description: msg });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Probe request failed.");
+      notify({ tone: "success", title: "Health check complete", description: msg });
     } finally {
       setProbing(false);
     }
   }
 
   async function registerTelegramWebhook() {
+    if (syncingWebhook) return;
     setError(null);
     setNotice(null);
     setSyncingWebhook(true);
     try {
-      const res = await fetch("/api/telegram/webhook-setup", {
-        method: "POST",
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        webhookUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        setError(data.error ?? "Failed to register Telegram webhook.");
-        notify({
-          tone: "error",
-          title: "Webhook sync failed",
-          description: data.error,
-        });
+      const result = await safeFetchJson<{ ok?: boolean; webhookUrl?: string }>(
+        "/api/telegram/webhook-setup",
+        { method: "POST" }
+      );
+      if (!result.ok || !result.data?.ok) {
+        const msg = result.error ?? "Failed to register Telegram webhook.";
+        setError(msg);
+        notify({ tone: "error", title: "Webhook sync failed", description: msg });
         return;
       }
-      const msg = `Telegram webhook synced to ${data.webhookUrl}.`;
+      const msg = `Telegram webhook synced to ${result.data.webhookUrl}.`;
       setNotice(msg);
       notify({ tone: "success", title: "Telegram webhook active", description: msg });
       await runLiveCheck();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Telegram webhook setup failed."
-      );
     } finally {
       setSyncingWebhook(false);
     }
@@ -185,33 +178,43 @@ export function SettingsClient({
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
+    if (saving) return;
     setError(null);
     setNotice(null);
+    setTimeError(null);
+
+    const reportTimeErr = validateTimeHHMM(dailyReportTime);
+    if (reportTimeErr) {
+      setTimeError(reportTimeErr);
+      return;
+    }
+
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
         aiProvider,
-        aiModel,
+        aiModel: aiModel.trim(),
         telegramEnabled: tgEnabled,
-        telegramBotUsername: tgBotUsername || null,
-        dailyReportTimeIst: dailyReportTime,
+        telegramBotUsername: tgBotUsername.trim() || null,
+        dailyReportTimeIst: dailyReportTime.trim(),
       };
       if (isOwner) {
-        payload.organizationName = orgName;
+        payload.organizationName = orgName.trim();
       }
 
-      const res = await fetch("/api/settings", {
+      const result = await safeFetchJson("/api/settings", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Failed to update settings.");
+      if (!result.ok) {
+        const msg = result.error ?? "Failed to update settings.";
+        setError(msg);
+        notify({ tone: "error", title: "Save failed", description: msg });
         return;
       }
       setNotice("Workspace settings saved.");
-      notify({ tone: "success", title: "Workspace settings saved" });
+      notify({ tone: "success", title: "Settings saved" });
       router.refresh();
     } finally {
       setSaving(false);
@@ -224,8 +227,11 @@ export function SettingsClient({
     field: "allowed" | "requires_owner_approval",
     nextValue: boolean
   ) {
+    const key = `${role}:${toolName}:${field}`;
+    if (updatingPermKey === key) return;
     setError(null);
     setNotice(null);
+    setUpdatingPermKey(key);
     const current = permissions.find(
       (p) => p.role === role && p.tool_name === toolName
     );
@@ -235,51 +241,46 @@ export function SettingsClient({
         ? nextValue
         : current?.requires_owner_approval ?? false;
 
-    const res = await fetch("/api/settings/permissions", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        role,
-        toolName,
-        allowed,
-        requiresOwnerApproval,
-      }),
-    });
-    const data = (await res.json()) as {
-      permission?: AIPermission;
-      error?: string;
-    };
-    if (!res.ok || !data.permission) {
-      setError(data.error ?? "Could not update permission.");
-      notify({
-        tone: "error",
-        title: "Policy update failed",
-        description: data.error,
-      });
-      return;
-    }
+    try {
+      const result = await safeFetchJson<{ permission?: AIPermission }>(
+        "/api/settings/permissions",
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            role,
+            toolName,
+            allowed,
+            requiresOwnerApproval,
+          }),
+        }
+      );
+      if (!result.ok || !result.data?.permission) {
+        const msg = result.error ?? "Could not update permission.";
+        setError(msg);
+        notify({ tone: "error", title: "Policy update failed", description: msg });
+        return;
+      }
 
-    setPermissions((prev) =>
-      prev.map((p) =>
-        p.role === role && p.tool_name === toolName ? data.permission! : p
-      )
-    );
-    const msg = `Updated ${toolName} policy for ${role}.`;
-    setNotice(msg);
-    notify({ tone: "success", title: msg });
-    router.refresh();
+      const saved = result.data.permission;
+      setPermissions((prev) =>
+        prev.map((p) =>
+          p.role === role && p.tool_name === toolName ? saved : p
+        )
+      );
+      const msg = `Updated ${formatLabel(toolName)} for ${role}.`;
+      setNotice(msg);
+      notify({ tone: "success", title: msg });
+      router.refresh();
+    } finally {
+      setUpdatingPermKey(null);
+    }
   }
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Settings and Integrations</h1>
-          <p className="body-6 text-neutral-400">
-            Configure studio identity, AI models, Telegram Bot webhook setup,
-            live diagnostics, and role permissions.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Settings</h1>
 
         <Badge tone={healthBadgeTone(healthReport.overallState)}>
           System Health: {healthReport.overallState}
@@ -391,10 +392,15 @@ export function SettingsClient({
                 Daily Report Time (IST HH:MM)
               </label>
               <Input
+                aria-invalid={Boolean(timeError)}
                 value={dailyReportTime}
                 disabled={!canEditSettings}
-                onChange={(e) => setDailyReportTime(e.target.value)}
+                onChange={(e) => {
+                  setTimeError(null);
+                  setDailyReportTime(e.target.value);
+                }}
               />
+              <FieldError message={timeError} />
             </div>
 
             {canEditSettings ? (
@@ -597,7 +603,7 @@ export function SettingsClient({
                           </span>
                           <Switch
                             checked={perm.allowed}
-                            disabled={!isOwner}
+                            disabled={!isOwner || updatingPermKey === `${role}:${perm.tool_name}:allowed`}
                             ariaLabel={`Allow ${perm.tool_name} for ${role}`}
                             onCheckedChange={(next) =>
                               void togglePermission(
@@ -615,7 +621,7 @@ export function SettingsClient({
                           </span>
                           <Switch
                             checked={perm.requires_owner_approval}
-                            disabled={!isOwner}
+                            disabled={!isOwner || updatingPermKey === `${role}:${perm.tool_name}:requires_owner_approval`}
                             ariaLabel={`Require owner approval for ${perm.tool_name} on ${role}`}
                             onCheckedChange={(next) =>
                               void togglePermission(

@@ -1,6 +1,8 @@
 "use client";
 
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -13,7 +15,6 @@ import {
   BookOpenText,
   CaretDown,
   CaretRight,
-  ChatText,
   Check,
   CheckCircle,
   Clock,
@@ -26,11 +27,11 @@ import {
   ShieldWarning,
   StopCircle,
   WarningCircle,
-  Wrench,
 } from "@phosphor-icons/react";
 import { formatISTDateTime, nowUtcIso } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
-import { cn, formatLabel } from "@/lib/utils";
+import { cn, formatActionName, formatLabel } from "@/lib/utils";
 import type { Conversation, Message } from "@/lib/domain/types";
 import {
   Badge,
@@ -49,7 +50,7 @@ const SUGGESTION_GROUPS: ReadonlyArray<{
   items: readonly string[];
 }> = [
   {
-    label: "Tasks & Team",
+    label: "Tasks and Team",
     items: [
       "Create a task for Rahul to finish the homepage by Friday",
       "What is Rahul currently working on?",
@@ -57,21 +58,13 @@ const SUGGESTION_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    label: "Projects & Reports",
+    label: "Projects and Reports",
     items: [
       "Show overdue projects",
       "Prepare today's business report",
       "What services and packages does ASpread offer?",
     ],
   },
-];
-
-const EXECUTION_STAGES: readonly string[] = [
-  "Understanding request",
-  "Checking role permissions",
-  "Querying workspace and knowledge",
-  "Executing permitted studio tools",
-  "Saving audit activity",
 ];
 
 interface ChatToolResultView {
@@ -104,6 +97,15 @@ function createOptimisticMessage(params: {
   };
 }
 
+function formatCitationName(docId: string): string {
+  const stem = docId.replace(/^knowledge\//, "").replace(/\.md$/i, "");
+  return stem
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 function renderInlineFormatted(text: string): ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
@@ -131,11 +133,15 @@ function renderInlineFormatted(text: string): ReactNode[] {
 function FormattedMessageBody({ body }: { body: string }) {
   const lines = body.split(/\r?\n/);
   return (
-    <div className="body-6 space-y-1.5">
+    <div className="body-6 space-y-1.5 text-pretty">
       {lines.map((line, idx) => {
         const trimmed = line.trim();
         if (!trimmed) return <div key={idx} className="h-1" />;
-        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+        if (
+          trimmed.startsWith("- ") ||
+          trimmed.startsWith("* ") ||
+          trimmed.startsWith("• ")
+        ) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
               <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />
@@ -157,22 +163,192 @@ function FormattedMessageBody({ body }: { body: string }) {
   );
 }
 
+interface ChatMessageItemProps {
+  msg: Message;
+  displayBody: string;
+  isCopied: boolean;
+  canRetry: boolean;
+  onCopy: (id: string, body: string) => void;
+  onRetry: () => void;
+}
+
+const ChatMessageItem = memo(function ChatMessageItem({
+  msg,
+  displayBody,
+  isCopied,
+  canRetry,
+  onCopy,
+  onRetry,
+}: ChatMessageItemProps) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  const isUser =
+    msg.sender_type === "user" || msg.sender_type === "telegram_user";
+  const results = Array.isArray(msg.tool_results)
+    ? (msg.tool_results as unknown as ChatToolResultView[])
+    : [];
+
+  const hasPendingApproval = results.some(
+    (r) => r.status === "pending_approval"
+  );
+  const hasIssue = results.some(
+    (r) => !r.ok && r.status !== "clarification" && r.status !== "pending_approval"
+  );
+
+  return (
+    <div
+      className={cn(
+        "animate-aspread-enter flex flex-col gap-1.5",
+        isUser ? "items-end" : "items-start"
+      )}
+    >
+      <div
+        className={cn(
+          "max-w-[92%] rounded-2xl border p-4 sm:max-w-[82%]",
+          isUser
+            ? "border-blue-500/40 bg-blue-600/15 text-white"
+            : "border-[#313131] bg-[#252525] text-neutral-100"
+        )}
+      >
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="caption-3 text-neutral-300">
+              {isUser
+                ? msg.sender_type === "telegram_user"
+                  ? "Telegram"
+                  : "You"
+                : "ASpread AI"}
+            </span>
+            <span className="caption-5 text-neutral-500">
+              {formatISTDateTime(msg.created_at)}
+            </span>
+          </div>
+
+          {!isUser ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Copy response"
+                onClick={() => onCopy(msg.id, msg.body)}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
+              >
+                {isCopied ? (
+                  <>
+                    <Check size={12} className="text-emerald-400" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} />
+                    Copy
+                  </>
+                )}
+              </button>
+              {canRetry ? (
+                <button
+                  type="button"
+                  aria-label="Retry response"
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
+                >
+                  <ArrowClockwise size={12} />
+                  Retry
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <FormattedMessageBody body={displayBody} />
+
+        {/* Technical action details stay collapsed unless explicitly expanded */}
+        {!isUser && results.length > 0 ? (
+          <div className="mt-3 border-t border-[#313131]/80 pt-2">
+            <button
+              type="button"
+              aria-expanded={detailsOpen}
+              onClick={() => setDetailsOpen((prev) => !prev)}
+              className="caption-5 inline-flex items-center gap-1.5 text-neutral-400 transition-colors duration-200 hover:text-neutral-200 cursor-pointer"
+            >
+              {detailsOpen ? (
+                <CaretDown size={12} />
+              ) : (
+                <CaretRight size={12} />
+              )}
+              {hasPendingApproval ? (
+                <span className="text-amber-300">
+                  Approval requested ({results.length})
+                </span>
+              ) : hasIssue ? (
+                <span className="text-red-300">
+                  Action issue ({results.length})
+                </span>
+              ) : (
+                <span>
+                  {results.length === 1
+                    ? "1 action completed"
+                    : `${results.length} actions completed`}
+                </span>
+              )}
+            </button>
+
+            {detailsOpen ? (
+              <div className="mt-2 space-y-1.5">
+                {results.map((tool, idx) => (
+                  <div
+                    key={`${msg.id}-${tool.toolName}-${idx}`}
+                    className="flex flex-col gap-1 rounded-lg border border-[#313131] bg-[#1A1A1A] px-2.5 py-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="caption-4 text-white">
+                        {formatActionName(`tool.${tool.toolName}`)}
+                      </span>
+                      <Badge
+                        tone={
+                          tool.status === "success"
+                            ? "green"
+                            : tool.status === "pending_approval"
+                              ? "amber"
+                              : tool.status === "clarification"
+                                ? "blue"
+                                : "red"
+                        }
+                      >
+                        {tool.status === "success" ? (
+                          <CheckCircle size={12} />
+                        ) : tool.status === "pending_approval" ? (
+                          <ShieldWarning size={12} />
+                        ) : (
+                          <WarningCircle size={12} />
+                        )}
+                        {formatLabel(tool.status)}
+                      </Badge>
+                    </div>
+                    <p className="caption-5 text-neutral-400">{tool.message}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+});
+
 export function AssistantChatClient({
   initialConversations,
   initialMessages,
   initialActiveConversationId,
-  providerLabel,
 }: {
   initialConversations: Conversation[];
   initialMessages: Message[];
   initialActiveConversationId: string | null;
-  providerLabel: string;
 }) {
   const { notify } = useToast();
-  const [conversations, setConversations] =
-    useState<Conversation[]>(initialConversations);
+  const [conversations, setConversations] = useState(initialConversations);
   const [historySearch, setHistorySearch] = useState("");
-  const debouncedHistorySearch = useDebouncedValue(historySearch, 150);
+  const debouncedHistorySearch = useDebouncedValue(historySearch, 160);
   const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
 
   const [activeConversationId, setActiveConversationId] = useState<
@@ -181,19 +357,16 @@ export function AssistantChatClient({
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
-  const [stageIndex, setStageIndex] = useState(0);
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
-  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>(
-    {}
-  );
+  const [failedLoadId, setFailedLoadId] = useState<string | null>(null);
   const [lastCitations, setLastCitations] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Smooth client-side text stream reveal for newest assistant reply
+  // Subtle progressive reveal for new assistant replies
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [streamedChars, setStreamedChars] = useState<number>(0);
 
@@ -208,17 +381,6 @@ export function AssistantChatClient({
     return conversations.filter((c) => c.title.toLowerCase().includes(q));
   }, [conversations, debouncedHistorySearch]);
 
-  // Progress stage animation while request is executing
-  useEffect(() => {
-    if (!sending) return;
-    const timer = setInterval(() => {
-      setStageIndex((prev) =>
-        prev < EXECUTION_STAGES.length - 1 ? prev + 1 : prev
-      );
-    }, 650);
-    return () => clearInterval(timer);
-  }, [sending]);
-
   // Smoothly auto-resize composer height up to 168px
   useEffect(() => {
     const el = composerRef.current;
@@ -227,7 +389,7 @@ export function AssistantChatClient({
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   }, [inputText]);
 
-  // Auto-scroll only inside the chat message feed so sidebars stay fixed
+  // Scroll only the message feed when messages are appended
   useEffect(() => {
     const el = threadScrollRef.current;
     if (!el) return;
@@ -246,87 +408,96 @@ export function AssistantChatClient({
   useEffect(() => {
     return () => {
       if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+      abortControllerRef.current?.abort();
     };
   }, []);
 
-  function stopStreamingEffect() {
+  const stopStreamingEffect = useCallback(() => {
     if (streamTimerRef.current) {
       clearInterval(streamTimerRef.current);
       streamTimerRef.current = null;
     }
     setStreamingMsgId(null);
-  }
+  }, []);
 
-  function startStreamingReveal(msgId: string, fullText: string) {
-    stopStreamingEffect();
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const startStreamingReveal = useCallback(
+    (msgId: string, fullText: string) => {
+      stopStreamingEffect();
+      const prefersReduced =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    if (prefersReduced || fullText.length <= 40) {
-      return;
-    }
+      if (prefersReduced || fullText.length <= 40) {
+        return;
+      }
 
-    setStreamingMsgId(msgId);
-    setStreamedChars(24);
-    const step = Math.max(8, Math.ceil(fullText.length / 45));
-    streamTimerRef.current = setInterval(() => {
-      setStreamedChars((prev) => {
-        if (prev + step >= fullText.length) {
-          stopStreamingEffect();
-          return fullText.length;
-        }
-        return prev + step;
-      });
-    }, 24);
-  }
+      setStreamingMsgId(msgId);
+      setStreamedChars(24);
+      const step = Math.max(8, Math.ceil(fullText.length / 45));
+      streamTimerRef.current = setInterval(() => {
+        setStreamedChars((prev) => {
+          if (prev + step >= fullText.length) {
+            stopStreamingEffect();
+            return fullText.length;
+          }
+          return prev + step;
+        });
+      }, 24);
+    },
+    [stopStreamingEffect]
+  );
 
-  async function copyMessageBody(id: string, body: string) {
-    try {
-      await navigator.clipboard.writeText(body);
-      setCopiedId(id);
-      notify({ tone: "success", title: "Response copied" });
-      setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      notify({ tone: "error", title: "Could not access clipboard" });
-    }
-  }
+  const copyMessageBody = useCallback(
+    async (id: string, body: string) => {
+      try {
+        await navigator.clipboard.writeText(body);
+        setCopiedId(id);
+        notify({ tone: "success", title: "Copied to clipboard" });
+        setTimeout(() => setCopiedId(null), 1800);
+      } catch {
+        notify({ tone: "error", title: "Could not copy text" });
+      }
+    },
+    [notify]
+  );
 
   async function selectConversation(conversationId: string) {
+    if (loadingThread) return;
     stopStreamingEffect();
     setError(null);
     setFailedPrompt(null);
+    setFailedLoadId(null);
     setConfirmClear(false);
     setMobileHistoryOpen(false);
     setLoadingThread(true);
+
+    const prevId = activeConversationId;
     setActiveConversationId(conversationId);
-    try {
-      const res = await fetch(
-        `/api/assistant/conversations?conversationId=${conversationId}`
-      );
-      const data = (await res.json()) as {
-        messages?: Message[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setError(data.error ?? "Failed to load conversation history.");
-        return;
-      }
-      setMessages(data.messages ?? []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error.");
-    } finally {
-      setLoadingThread(false);
+
+    const result = await safeFetchJson<{ messages?: Message[] }>(
+      `/api/assistant/conversations?conversationId=${encodeURIComponent(conversationId)}`
+    );
+
+    setLoadingThread(false);
+    if (!result.ok) {
+      setActiveConversationId(prevId);
+      setFailedLoadId(conversationId);
+      setError(result.error ?? "Unable to load conversation.");
+      return;
     }
+
+    setMessages(result.data?.messages ?? []);
   }
 
   function startNewChat() {
     abortControllerRef.current?.abort();
     stopStreamingEffect();
+    setSending(false);
     setActiveConversationId(null);
     setMessages([]);
     setError(null);
     setFailedPrompt(null);
+    setFailedLoadId(null);
     setConfirmClear(false);
     setLastCitations([]);
     setMobileHistoryOpen(false);
@@ -338,7 +509,7 @@ export function AssistantChatClient({
     abortControllerRef.current = null;
     stopStreamingEffect();
     setSending(false);
-    setError("Response generation was stopped before completion.");
+    setError("Response stopped.");
   }
 
   async function clearActiveConversation() {
@@ -348,58 +519,61 @@ export function AssistantChatClient({
     }
     setClearing(true);
     setError(null);
-    try {
-      const res = await fetch(
-        `/api/assistant/conversations?conversationId=${activeConversationId}`,
-        { method: "DELETE" }
-      );
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        setError(data.error ?? "Could not clear conversation.");
-        return;
-      }
-      setMessages([]);
-      setConfirmClear(false);
-      setLastCitations([]);
-      notify({ tone: "success", title: "Conversation cleared" });
-      const convRes = await fetch("/api/assistant/conversations");
-      if (convRes.ok) {
-        const convJson = (await convRes.json()) as {
-          conversations?: Conversation[];
-        };
-        if (convJson.conversations) setConversations(convJson.conversations);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to clear thread.");
-    } finally {
-      setClearing(false);
+
+    const result = await safeFetchJson(
+      `/api/assistant/conversations?conversationId=${encodeURIComponent(activeConversationId)}`,
+      { method: "DELETE" }
+    );
+
+    setClearing(false);
+    if (!result.ok) {
+      setError(result.error ?? "Could not clear conversation.");
+      return;
+    }
+
+    setMessages([]);
+    setConfirmClear(false);
+    setLastCitations([]);
+    notify({ tone: "success", title: "Conversation cleared" });
+
+    const convResult = await safeFetchJson<{ conversations?: Conversation[] }>(
+      "/api/assistant/conversations"
+    );
+    if (convResult.ok && convResult.data?.conversations) {
+      setConversations(convResult.data.conversations);
     }
   }
 
-  async function sendMessage(text: string, isRetry = false) {
-    const trimmed = text.trim();
-    if (!trimmed || sending) return;
-    stopStreamingEffect();
-    setError(null);
-    setFailedPrompt(null);
-    setStageIndex(0);
-    setSending(true);
+  const sendMessage = useCallback(
+    async (text: string, isRetry = false) => {
+      const trimmed = text.trim();
+      if (!trimmed || sending) return;
+      stopStreamingEffect();
+      setError(null);
+      setFailedPrompt(null);
+      setFailedLoadId(null);
+      setConfirmClear(false);
+      setSending(true);
 
-    if (!isRetry) {
-      const optimisticUserMsg = createOptimisticMessage({
-        conversationId: activeConversationId ?? "",
-        senderType: "user",
-        body: trimmed,
-      });
-      setMessages((prev) => [...prev, optimisticUserMsg]);
-      setInputText("");
-    }
+      if (!isRetry) {
+        const optimisticUserMsg = createOptimisticMessage({
+          conversationId: activeConversationId ?? "",
+          senderType: "user",
+          body: trimmed,
+        });
+        setMessages((prev) => [...prev, optimisticUserMsg]);
+        setInputText("");
+      }
 
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
-    try {
-      const res = await fetch("/api/assistant/chat", {
+      const result = await safeFetchJson<{
+        conversationId?: string;
+        replyText?: string;
+        toolResults?: ChatToolResultView[];
+        knowledgeCitations?: string[];
+      }>("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -408,72 +582,62 @@ export function AssistantChatClient({
           message: trimmed,
         }),
       });
-      const data = (await res.json()) as {
-        conversationId?: string;
-        replyText?: string;
-        toolResults?: ChatToolResultView[];
-        knowledgeCitations?: string[];
-        error?: string;
-      };
 
-      if (!res.ok || !data.replyText) {
+      abortControllerRef.current = null;
+      setSending(false);
+
+      if (result.aborted) {
         setFailedPrompt(trimmed);
-        setError(data.error ?? "Assistant request failed.");
         return;
       }
 
-      if (!activeConversationId && data.conversationId) {
-        setActiveConversationId(data.conversationId);
+      if (!result.ok || !result.data?.replyText) {
+        setFailedPrompt(trimmed);
+        setError(result.error ?? "Assistant request failed. Please try again.");
+        return;
       }
 
-      setLastCitations(data.knowledgeCitations ?? []);
+      if (!activeConversationId && result.data.conversationId) {
+        setActiveConversationId(result.data.conversationId);
+      }
+
+      setLastCitations(result.data.knowledgeCitations ?? []);
 
       const assistantMsg = createOptimisticMessage({
-        conversationId: data.conversationId ?? activeConversationId ?? "",
+        conversationId:
+          result.data.conversationId ?? activeConversationId ?? "",
         senderType: "assistant",
-        body: data.replyText,
-        toolResults: (data.toolResults ?? []) as unknown as Record<
+        body: result.data.replyText,
+        toolResults: (result.data.toolResults ?? []) as unknown as Record<
           string,
           unknown
         >[],
       });
       setMessages((prev) => [...prev, assistantMsg]);
-      startStreamingReveal(assistantMsg.id, data.replyText);
+      startStreamingReveal(assistantMsg.id, result.data.replyText);
 
-      const convRes = await fetch("/api/assistant/conversations");
-      if (convRes.ok) {
-        const convJson = (await convRes.json()) as {
-          conversations?: Conversation[];
-        };
-        if (convJson.conversations) {
-          setConversations(convJson.conversations);
-        }
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") {
-        setFailedPrompt(trimmed);
-        return;
-      }
-      setFailedPrompt(trimmed);
-      setError(
-        err instanceof Error ? err.message : "Failed to reach assistant API."
+      const convResult = await safeFetchJson<{ conversations?: Conversation[] }>(
+        "/api/assistant/conversations"
       );
-    } finally {
-      abortControllerRef.current = null;
-      setSending(false);
-    }
-  }
+      if (convResult.ok && convResult.data?.conversations) {
+        setConversations(convResult.data.conversations);
+      }
+    },
+    [activeConversationId, sending, startStreamingReveal, stopStreamingEffect]
+  );
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     void sendMessage(inputText);
   }
 
-  // Last user prompt to support one-click retry on assistant replies
   const lastUserPrompt = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const m = messages[i];
-      if (m && (m.sender_type === "user" || m.sender_type === "telegram_user")) {
+      if (
+        m &&
+        (m.sender_type === "user" || m.sender_type === "telegram_user")
+      ) {
         return m.body;
       }
     }
@@ -496,7 +660,7 @@ export function AssistantChatClient({
           <Input
             value={historySearch}
             onChange={(e) => setHistorySearch(e.target.value)}
-            placeholder="Search threads..."
+            placeholder="Search conversations..."
             className="py-1.5 pl-8 text-xs"
           />
         </div>
@@ -504,8 +668,8 @@ export function AssistantChatClient({
         {filteredConversations.length === 0 ? (
           <p className="body-6 py-2 text-neutral-400">
             {conversations.length === 0
-              ? "No saved chats yet. Start with a command."
-              : "No threads match that filter."}
+              ? "No saved conversations yet."
+              : "No conversations match your filter."}
           </p>
         ) : (
           <div
@@ -530,9 +694,9 @@ export function AssistantChatClient({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="body-5 truncate">{conv.title}</span>
-                    <Badge tone={conv.channel === "telegram" ? "green" : "neutral"}>
-                      {formatLabel(conv.channel)}
-                    </Badge>
+                    {conv.channel === "telegram" ? (
+                      <Badge tone="green">Telegram</Badge>
+                    ) : null}
                   </div>
                   <p className="caption-5 mt-1 text-neutral-400">
                     {formatISTDateTime(conv.last_message_at)}
@@ -548,19 +712,8 @@ export function AssistantChatClient({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="heading-4 text-white">AI Operations Assistant</h1>
-            <Badge tone="blue">{providerLabel}</Badge>
-            <Badge tone="neutral">Text Chat and Telegram Only</Badge>
-          </div>
-          <p className="body-6 text-neutral-400">
-            Execute permitted studio operations, query tasks or team workload,
-            retrieve ASpread knowledge, dispatch Telegram alerts, and queue
-            approvals.
-          </p>
-        </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <h1 className="heading-4 text-white">Assistant</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -587,6 +740,7 @@ export function AssistantChatClient({
                 <Button
                   variant="ghost"
                   size="sm"
+                  disabled={clearing}
                   onClick={() => setConfirmClear(false)}
                 >
                   Cancel
@@ -599,7 +753,7 @@ export function AssistantChatClient({
                 onClick={() => setConfirmClear(true)}
               >
                 <Eraser size={15} />
-                Clear Thread
+                Clear
               </Button>
             )
           ) : null}
@@ -638,17 +792,10 @@ export function AssistantChatClient({
             ) : messages.length === 0 ? (
               <div className="mx-auto max-w-2xl space-y-6 py-8">
                 <div className="space-y-2 text-center">
-                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-500/40 bg-blue-600/15 text-blue-400">
-                    <Robot size={24} />
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-blue-500/40 bg-blue-600/15 text-blue-400">
+                    <Robot size={22} />
                   </div>
-                  <h2 className="title-1 text-white">
-                    What can ASpread AI handle right now?
-                  </h2>
-                  <p className="body-6 text-neutral-400">
-                    Every command checks your organization, role permissions,
-                    approval rules, and studio knowledge base server side before
-                    acting.
-                  </p>
+                  <h2 className="title-1 text-white">What can I help with?</h2>
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -682,9 +829,6 @@ export function AssistantChatClient({
                 const isUser =
                   msg.sender_type === "user" ||
                   msg.sender_type === "telegram_user";
-                const results = Array.isArray(msg.tool_results)
-                  ? (msg.tool_results as unknown as ChatToolResultView[])
-                  : [];
                 const isLastAssistant =
                   !isUser && msgIdx === messages.length - 1;
                 const displayBody =
@@ -693,207 +837,38 @@ export function AssistantChatClient({
                     : msg.body;
 
                 return (
-                  <div
+                  <ChatMessageItem
                     key={msg.id}
-                    className={cn(
-                      "animate-aspread-enter flex flex-col gap-2",
-                      isUser ? "items-end" : "items-start"
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "max-w-[90%] rounded-2xl border p-4 sm:max-w-[82%]",
-                        isUser
-                          ? "border-blue-500/40 bg-blue-600/15 text-white"
-                          : "border-[#313131] bg-[#252525] text-neutral-100"
-                      )}
-                    >
-                      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2">
-                          <span className="caption-3 text-neutral-300">
-                            {isUser
-                              ? msg.sender_type === "telegram_user"
-                                ? "Telegram User"
-                                : "You"
-                              : "ASpread AI"}
-                          </span>
-                          <span className="caption-5 text-neutral-500">
-                            {formatISTDateTime(msg.created_at)}
-                          </span>
-                        </div>
-
-                        {!isUser ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              aria-label="Copy assistant response"
-                              onClick={() =>
-                                void copyMessageBody(msg.id, msg.body)
-                              }
-                              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
-                            >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check size={12} className="text-emerald-400" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={12} />
-                                  Copy
-                                </>
-                              )}
-                            </button>
-                            {isLastAssistant && lastUserPrompt && !sending ? (
-                              <button
-                                type="button"
-                                aria-label="Retry response"
-                                onClick={() =>
-                                  void sendMessage(lastUserPrompt, true)
-                                }
-                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
-                              >
-                                <ArrowClockwise size={12} />
-                                Retry
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-
-                      {/* Structured Tool Action Pipeline Results */}
-                      {results.length > 0 ? (
-                        <div className="mb-3 space-y-2 rounded-xl border border-[#313131] bg-[#1A1A1A] p-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="caption-4 inline-flex items-center gap-1.5 text-neutral-300">
-                              <Wrench size={13} className="text-blue-400" />
-                              Verified Action Sequence ({results.length})
-                            </span>
-                          </div>
-                          {results.map((tool, idx) => {
-                            const toolKey = `${msg.id}-${tool.toolName}-${idx}`;
-                            const isExpanded = Boolean(expandedTools[toolKey]);
-                            return (
-                              <div
-                                key={toolKey}
-                                className="rounded-lg border border-[#313131] bg-[#232323] px-2.5 py-2"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <button
-                                    type="button"
-                                    aria-expanded={isExpanded}
-                                    onClick={() =>
-                                      setExpandedTools((prev) => ({
-                                        ...prev,
-                                        [toolKey]: !prev[toolKey],
-                                      }))
-                                    }
-                                    className="flex items-center gap-1.5 text-left cursor-pointer"
-                                  >
-                                    {isExpanded ? (
-                                      <CaretDown
-                                        size={12}
-                                        className="text-neutral-400"
-                                      />
-                                    ) : (
-                                      <CaretRight
-                                        size={12}
-                                        className="text-neutral-400"
-                                      />
-                                    )}
-                                    <span className="font-mono text-xs text-white">
-                                      {tool.toolName}
-                                    </span>
-                                  </button>
-                                  <Badge
-                                    tone={
-                                      tool.status === "success"
-                                        ? "green"
-                                        : tool.status === "pending_approval"
-                                          ? "amber"
-                                          : tool.status === "clarification"
-                                            ? "blue"
-                                            : "red"
-                                    }
-                                  >
-                                    {tool.status === "success" ? (
-                                      <CheckCircle size={12} />
-                                    ) : tool.status === "pending_approval" ? (
-                                      <ShieldWarning size={12} />
-                                    ) : (
-                                      <WarningCircle size={12} />
-                                    )}
-                                    {formatLabel(tool.status)}
-                                  </Badge>
-                                </div>
-                                {isExpanded ? (
-                                  <p className="caption-5 mt-1.5 border-t border-[#313131] pt-1.5 text-neutral-300">
-                                    {tool.message}
-                                  </p>
-                                ) : null}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-
-                      <FormattedMessageBody body={displayBody} />
-                    </div>
-                  </div>
+                    msg={msg}
+                    displayBody={displayBody}
+                    isCopied={copiedId === msg.id}
+                    canRetry={Boolean(isLastAssistant && lastUserPrompt && !sending)}
+                    onCopy={(id, body) => void copyMessageBody(id, body)}
+                    onRetry={() => {
+                      if (lastUserPrompt) void sendMessage(lastUserPrompt, true);
+                    }}
+                  />
                 );
               })
             )}
 
-            {/* Structured Multi-Step In-Flight Progress Indicator */}
             {sending ? (
-              <div className="animate-aspread-scale space-y-3 rounded-2xl border border-blue-500/30 bg-[#222222] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <ChatText size={16} className="text-blue-400 animate-pulse" />
-                    <span className="title-4 text-white">
-                      Executing Studio Workflow
-                    </span>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    size="sm"
-                    onClick={stopGeneration}
-                  >
-                    <StopCircle size={15} />
-                    Stop
-                  </Button>
+              <div className="animate-aspread-scale flex items-center justify-between gap-3 rounded-2xl border border-[#313131] bg-[#222222] px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" />
+                  <span className="body-5 text-neutral-200">Thinking...</span>
                 </div>
-
-                <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
-                  {EXECUTION_STAGES.map((stage, idx) => {
-                    const done = idx < stageIndex;
-                    const active = idx === stageIndex;
-                    return (
-                      <div
-                        key={stage}
-                        className={cn(
-                          "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 caption-5 transition-colors duration-300",
-                          done
-                            ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-300"
-                            : active
-                              ? "border-blue-500/50 bg-blue-600/15 text-white"
-                              : "border-[#313131] bg-[#181818] text-neutral-500"
-                        )}
-                      >
-                        {done ? (
-                          <CheckCircle size={13} className="shrink-0" />
-                        ) : (
-                          <Clock size={13} className="shrink-0" />
-                        )}
-                        <span className="truncate">{stage}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={stopGeneration}
+                >
+                  <StopCircle size={15} />
+                  Stop
+                </Button>
               </div>
             ) : null}
-
           </div>
 
           <div className="shrink-0 space-y-3">
@@ -901,11 +876,11 @@ export function AssistantChatClient({
               <div className="flex flex-wrap items-center gap-2 border-t border-[#313131] pt-2">
                 <span className="caption-5 inline-flex items-center gap-1 text-neutral-400">
                   <BookOpenText size={13} className="text-blue-400" />
-                  Knowledge Sources:
+                  References:
                 </span>
                 {lastCitations.map((doc) => (
                   <Badge key={doc} tone="blue">
-                    {doc}
+                    {formatCitationName(doc)}
                   </Badge>
                 ))}
               </div>
@@ -922,6 +897,16 @@ export function AssistantChatClient({
                       variant="secondary"
                       size="sm"
                       onClick={() => void sendMessage(failedPrompt, true)}
+                    >
+                      <ArrowClockwise size={14} />
+                      Retry
+                    </Button>
+                  ) : failedLoadId ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void selectConversation(failedLoadId)}
                     >
                       <ArrowClockwise size={14} />
                       Retry
@@ -946,7 +931,7 @@ export function AssistantChatClient({
                     void sendMessage(inputText);
                   }
                 }}
-                placeholder="Type an operations command (text only)..."
+                placeholder="Message ASpread AI..."
                 disabled={sending}
                 className="resize-none"
               />
@@ -975,7 +960,7 @@ export function AssistantChatClient({
                   disabled={sending || !inputText.trim()}
                 >
                   <PaperPlaneRight size={15} />
-                  {sending ? "Running..." : "Send Message"}
+                  {sending ? "Sending..." : "Send"}
                 </Button>
               </div>
             </form>
@@ -987,8 +972,8 @@ export function AssistantChatClient({
       <SlideOverDrawer
         open={mobileHistoryOpen}
         onClose={() => setMobileHistoryOpen(false)}
-        title="Conversation History"
-        subtitle="Select a saved thread or start a new chat"
+        title="Conversations"
+        subtitle="Select a thread or start a new chat"
       >
         {renderHistoryList(false)}
       </SlideOverDrawer>

@@ -13,6 +13,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import { formatISTDate, isOverdue } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { formatLabel } from "@/lib/utils";
 import type { Project, ProjectStatus } from "@/lib/domain/types";
@@ -22,6 +23,7 @@ import {
   Button,
   Card,
   EmptyState,
+  FieldError,
   InlineAlert,
   Input,
   PaginationControls,
@@ -76,6 +78,8 @@ export function ProjectsClient({
   const [status, setStatus] = useState<ProjectStatus>("active");
   const [deadlineAt, setDeadlineAt] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const teamMap = useMemo(
@@ -114,27 +118,36 @@ export function ProjectsClient({
 
   async function handleCreate(event: FormEvent) {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
+    setNameError(null);
+
+    if (name.trim().length < 2) {
+      setNameError("Enter a project name with at least 2 characters.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const res = await fetch("/api/projects", {
+      const result = await safeFetchJson<{ project?: Project }>("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          clientName: clientName || null,
-          description: description || null,
+          name: name.trim(),
+          clientName: clientName.trim() || null,
+          description: description.trim() || null,
           ownerUserId: ownerUserId || null,
           status,
           deadlineAt: deadlineAt || null,
         }),
       });
-      const data = (await res.json()) as { project?: Project; error?: string };
-      if (!res.ok || !data.project) {
-        setError(data.error ?? "Failed to create project.");
+      if (!result.ok || !result.data?.project) {
+        if (result.fieldErrors.name) setNameError(result.fieldErrors.name);
+        setError(result.error ?? "Failed to create project.");
         return;
       }
-      setProjects((prev) => [data.project!, ...prev]);
+      const created = result.data.project;
+      setProjects((prev) => [created, ...prev]);
       setName("");
       setClientName("");
       setDescription("");
@@ -143,48 +156,50 @@ export function ProjectsClient({
       notify({
         tone: "success",
         title: "Project created",
-        description: data.project.name,
+        description: created.name,
       });
       router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Network error.");
     } finally {
       setSubmitting(false);
     }
   }
 
   async function quickStatusChange(projectId: string, nextStatus: ProjectStatus) {
+    if (updatingId === projectId) return;
     const prevSnapshot = projects;
+    setUpdatingId(projectId);
     setProjects((prev) =>
       prev.map((p) => (p.id === projectId ? { ...p, status: nextStatus } : p))
     );
     try {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = (await res.json()) as { project?: Project; error?: string };
-      if (!res.ok || !data.project) {
+      const result = await safeFetchJson<{ project?: Project }>(
+        `/api/projects/${projectId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!result.ok || !result.data?.project) {
         setProjects(prevSnapshot);
         notify({
           tone: "error",
           title: "Project update failed",
-          description: data.error ?? "Could not change project status.",
+          description: result.error ?? "Could not change project status.",
         });
         return;
       }
+      const updated = result.data.project;
       setProjects((prev) =>
-        prev.map((p) => (p.id === projectId ? data.project! : p))
+        prev.map((p) => (p.id === projectId ? updated : p))
       );
       notify({
         tone: "success",
-        title: `Project moved to ${formatLabel(nextStatus)}`,
+        title: `Moved to ${formatLabel(nextStatus)}`,
       });
       router.refresh();
-    } catch {
-      setProjects(prevSnapshot);
-      notify({ tone: "error", title: "Network error updating project" });
+    } finally {
+      setUpdatingId(null);
     }
   }
 
@@ -199,14 +214,8 @@ export function ProjectsClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Projects</h1>
-          <p className="body-6 text-neutral-400">
-            Track client deliverables, project owners, milestones, and target
-            deadlines in IST.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Projects</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedTabs<"cards" | "table">
@@ -398,7 +407,7 @@ export function ProjectsClient({
                     <th className="px-4 py-3">Project</th>
                     <th className="px-4 py-3">Client</th>
                     <th className="px-4 py-3">Owner</th>
-                    <th className="px-4 py-3">Deadline (IST)</th>
+                    <th className="px-4 py-3">Deadline</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3 text-right">Details</th>
                   </tr>
@@ -443,6 +452,7 @@ export function ProjectsClient({
                             <Select
                               aria-label={`Status for ${project.name}`}
                               className="w-36 py-1 text-xs"
+                              disabled={updatingId === project.id}
                               value={project.status}
                               onChange={(e) =>
                                 void quickStatusChange(
@@ -489,14 +499,13 @@ export function ProjectsClient({
         </div>
       )}
 
-      {/* Slide-Over New Project Drawer */}
+      {/* Slide Over New Project Drawer */}
       <SlideOverDrawer
         open={showCreate && canEdit}
         onClose={() => setShowCreate(false)}
-        title="Create Client Project"
-        subtitle="Milestones and team tasks can be attached after creation."
+        title="New Project"
       >
-        <form onSubmit={handleCreate} className="space-y-4">
+        <form noValidate onSubmit={handleCreate} className="space-y-4">
           {error ? <InlineAlert tone="error" message={error} /> : null}
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">
@@ -504,10 +513,15 @@ export function ProjectsClient({
             </label>
             <Input
               required
+              aria-invalid={Boolean(nameError)}
               value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Website Revamp 2026"
+              onChange={(e) => {
+                setNameError(null);
+                setName(e.target.value);
+              }}
+              placeholder="Website Revamp"
             />
+            <FieldError message={nameError} />
           </div>
           <div>
             <label className="caption-4 mb-1 block text-neutral-300">

@@ -15,7 +15,7 @@ import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { getOverviewSnapshot } from "@/lib/db/queries";
 import { formatISTDate, formatISTDateTime } from "@/lib/domain/dates";
-import { formatLabel } from "@/lib/utils";
+import { formatActionName, formatLabel } from "@/lib/utils";
 import {
   Badge,
   buttonClasses,
@@ -43,16 +43,10 @@ export default async function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="heading-4 text-white">Studio Overview</h1>
-            <Badge tone="blue">Asia/Kolkata IST</Badge>
-          </div>
-          <p className="body-6 text-neutral-400">
-            Live project health, task workload, automation status, owner
-            approvals, and recent operations for {actor.organizationName}.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <h1 className="heading-4 text-white">Overview</h1>
+          <p className="body-6 text-neutral-400">{actor.organizationName}</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -61,13 +55,13 @@ export default async function OverviewPage() {
             className={buttonClasses({ variant: "accent", size: "sm" })}
           >
             <ChatText size={16} />
-            Open AI Assistant
+            Ask Assistant
           </Link>
           <Link
             href="/tasks"
             className={buttonClasses({ variant: "secondary", size: "sm" })}
           >
-            View All Tasks
+            All Tasks
             <ArrowRight size={15} />
           </Link>
         </div>
@@ -176,9 +170,9 @@ export default async function OverviewPage() {
                         >
                           {member.telegramVerified
                             ? member.telegramChatId
-                              ? "TG Linked"
-                              : "TG Verified"
-                            : "TG Unlinked"}
+                              ? "Telegram Ready"
+                              : "Telegram Pending"
+                            : "Not Connected"}
                         </Badge>
                       </div>
                     </div>
@@ -333,8 +327,8 @@ export default async function OverviewPage() {
                   key={cfg.id}
                   className="flex items-center justify-between gap-2 py-2"
                 >
-                  <span className="font-mono text-xs truncate text-neutral-200">
-                    {cfg.workflow_code}
+                  <span className="body-5 truncate text-neutral-200">
+                    {cfg.name || cfg.workflow_code}
                   </span>
                   <Badge
                     tone={
@@ -361,7 +355,7 @@ export default async function OverviewPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Robot size={18} className="text-blue-400" />
-              <h2 className="title-3 text-white">Recent AI Actions</h2>
+              <h2 className="title-3 text-white">Assistant Activity</h2>
             </div>
             <Link
               href="/assistant"
@@ -374,8 +368,8 @@ export default async function OverviewPage() {
           {snapshot.recentAiActions.length === 0 ? (
             <EmptyState
               icon={<Robot size={20} />}
-              title="No AI tool runs yet"
-              description="Run commands in the AI Assistant to see tool calls verified and logged here."
+              title="No assistant activity yet"
+              description="Recent actions completed by the assistant will appear here."
             />
           ) : (
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
@@ -385,8 +379,8 @@ export default async function OverviewPage() {
                   className="flex items-center justify-between gap-2 py-2"
                 >
                   <div className="min-w-0 space-y-0.5">
-                    <p className="font-mono text-xs truncate text-white">
-                      {log.action_name}
+                    <p className="body-5 truncate text-white">
+                      {formatActionName(log.action_name)}
                     </p>
                     <p className="caption-5 text-neutral-400">
                       {formatISTDateTime(log.created_at)}
@@ -438,8 +432,8 @@ export default async function OverviewPage() {
                 >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-xs truncate text-white">
-                        {log.action_name}
+                      <span className="body-5 truncate text-white">
+                        {formatActionName(log.action_name)}
                       </span>
                       <Badge tone="neutral">
                         {formatLabel(log.actor_channel)}

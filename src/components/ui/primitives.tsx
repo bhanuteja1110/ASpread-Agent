@@ -147,7 +147,7 @@ export function Input({
   return (
     <input
       className={cn(
-        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white placeholder:text-neutral-500 transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50",
+        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white placeholder:text-neutral-500 transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 aria-[invalid=true]:border-red-500/80 aria-[invalid=true]:focus-visible:ring-red-500 disabled:opacity-50",
         className
       )}
       {...props}
@@ -162,7 +162,7 @@ export function Textarea({
   return (
     <textarea
       className={cn(
-        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white placeholder:text-neutral-500 transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50",
+        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white placeholder:text-neutral-500 transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 aria-[invalid=true]:border-red-500/80 aria-[invalid=true]:focus-visible:ring-red-500 disabled:opacity-50",
         className
       )}
       {...props}
@@ -178,13 +178,22 @@ export function Select({
   return (
     <select
       className={cn(
-        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50",
+        "body-6 w-full rounded-lg border border-[#313131] bg-[#181818] px-3 py-2 text-white transition-[border-color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-[#404040] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 aria-[invalid=true]:border-red-500/80 aria-[invalid=true]:focus-visible:ring-red-500 disabled:opacity-50",
         className
       )}
       {...props}
     >
       {children}
     </select>
+  );
+}
+
+export function FieldError({ message }: { message?: string | null }) {
+  if (!message) return null;
+  return (
+    <p role="alert" className="caption-5 mt-1 text-red-400">
+      {message}
+    </p>
   );
 }
 

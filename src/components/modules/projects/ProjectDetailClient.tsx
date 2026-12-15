@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, CheckCircle, Flag, Plus } from "@phosphor-icons/react";
 import { formatISTDate } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type {
   MilestoneStatus,
@@ -17,11 +18,13 @@ import {
   Badge,
   Button,
   Card,
+  FieldError,
   InlineAlert,
   Input,
   Select,
   SurfaceTile,
 } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/overlays";
 
 const STATUSES: ProjectStatus[] = [
   "planning",
@@ -43,29 +46,36 @@ export function ProjectDetailClient({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
   const [project, setProject] = useState(initialProject);
   const [milestones, setMilestones] = useState(initialMilestones);
   const [milestoneTitle, setMilestoneTitle] = useState("");
   const [milestoneDue, setMilestoneDue] = useState("");
+  const [milestoneError, setMilestoneError] = useState<string | null>(null);
   const [savingStatus, setSavingStatus] = useState(false);
   const [addingMilestone, setAddingMilestone] = useState(false);
+  const [updatingMilestoneId, setUpdatingMilestoneId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function handleStatusChange(nextStatus: ProjectStatus) {
+    if (savingStatus) return;
     setError(null);
     setSavingStatus(true);
     try {
-      const res = await fetch(`/api/projects/${project.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      const data = (await res.json()) as { project?: Project; error?: string };
-      if (!res.ok || !data.project) {
-        setError(data.error ?? "Failed to update project status.");
+      const result = await safeFetchJson<{ project?: Project }>(
+        `/api/projects/${project.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!result.ok || !result.data?.project) {
+        setError(result.error ?? "Failed to update project status.");
         return;
       }
-      setProject(data.project);
+      setProject(result.data.project);
+      notify({ tone: "success", title: `Project moved to ${formatLabel(nextStatus)}` });
       router.refresh();
     } finally {
       setSavingStatus(false);
@@ -74,29 +84,37 @@ export function ProjectDetailClient({
 
   async function handleAddMilestone(event: FormEvent) {
     event.preventDefault();
+    if (addingMilestone) return;
     setError(null);
+    setMilestoneError(null);
+
+    if (milestoneTitle.trim().length < 2) {
+      setMilestoneError("Enter a milestone title.");
+      return;
+    }
+
     setAddingMilestone(true);
     try {
-      const res = await fetch(`/api/projects/${project.id}/milestones`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: milestoneTitle,
-          dueAt: milestoneDue || null,
-          sortOrder: milestones.length,
-        }),
-      });
-      const data = (await res.json()) as {
-        milestone?: ProjectMilestone;
-        error?: string;
-      };
-      if (!res.ok || !data.milestone) {
-        setError(data.error ?? "Failed to create milestone.");
+      const result = await safeFetchJson<{ milestone?: ProjectMilestone }>(
+        `/api/projects/${project.id}/milestones`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: milestoneTitle.trim(),
+            dueAt: milestoneDue || null,
+            sortOrder: milestones.length,
+          }),
+        }
+      );
+      if (!result.ok || !result.data?.milestone) {
+        setError(result.error ?? "Failed to create milestone.");
         return;
       }
-      setMilestones((prev) => [...prev, data.milestone!]);
+      setMilestones((prev) => [...prev, result.data!.milestone!]);
       setMilestoneTitle("");
       setMilestoneDue("");
+      notify({ tone: "success", title: "Milestone added" });
       router.refresh();
     } finally {
       setAddingMilestone(false);
@@ -107,24 +125,31 @@ export function ProjectDetailClient({
     milestoneId: string,
     status: MilestoneStatus
   ) {
+    if (updatingMilestoneId === milestoneId) return;
     setError(null);
-    const res = await fetch(`/api/projects/${project.id}/milestones`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ milestoneId, status }),
-    });
-    const data = (await res.json()) as {
-      milestone?: ProjectMilestone;
-      error?: string;
-    };
-    if (!res.ok || !data.milestone) {
-      setError(data.error ?? "Failed to update milestone.");
-      return;
+    setUpdatingMilestoneId(milestoneId);
+    try {
+      const result = await safeFetchJson<{ milestone?: ProjectMilestone }>(
+        `/api/projects/${project.id}/milestones`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ milestoneId, status }),
+        }
+      );
+      if (!result.ok || !result.data?.milestone) {
+        setError(result.error ?? "Failed to update milestone.");
+        return;
+      }
+      const updated = result.data.milestone;
+      setMilestones((prev) =>
+        prev.map((m) => (m.id === milestoneId ? updated : m))
+      );
+      notify({ tone: "success", title: "Milestone updated" });
+      router.refresh();
+    } finally {
+      setUpdatingMilestoneId(null);
     }
-    setMilestones((prev) =>
-      prev.map((m) => (m.id === milestoneId ? data.milestone! : m))
-    );
-    router.refresh();
   }
 
   return (
@@ -185,24 +210,31 @@ export function ProjectDetailClient({
           </div>
 
           {canEdit ? (
-            <form onSubmit={handleAddMilestone} className="flex flex-wrap gap-2">
-              <Input
-                required
-                className="flex-1 min-w-[160px]"
-                value={milestoneTitle}
-                onChange={(e) => setMilestoneTitle(e.target.value)}
-                placeholder="Add milestone..."
-              />
-              <Input
-                type="date"
-                className="w-40"
-                value={milestoneDue}
-                onChange={(e) => setMilestoneDue(e.target.value)}
-              />
-              <Button type="submit" size="sm" disabled={addingMilestone}>
-                <Plus size={14} />
-                Add
-              </Button>
+            <form noValidate onSubmit={handleAddMilestone} className="space-y-1.5">
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  required
+                  aria-invalid={Boolean(milestoneError)}
+                  className="flex-1 min-w-[160px]"
+                  value={milestoneTitle}
+                  onChange={(e) => {
+                    setMilestoneError(null);
+                    setMilestoneTitle(e.target.value);
+                  }}
+                  placeholder="Add milestone..."
+                />
+                <Input
+                  type="date"
+                  className="w-full sm:w-40"
+                  value={milestoneDue}
+                  onChange={(e) => setMilestoneDue(e.target.value)}
+                />
+                <Button type="submit" size="sm" disabled={addingMilestone}>
+                  <Plus size={14} />
+                  {addingMilestone ? "Adding..." : "Add"}
+                </Button>
+              </div>
+              <FieldError message={milestoneError} />
             </form>
           ) : null}
 
@@ -227,6 +259,7 @@ export function ProjectDetailClient({
                     <Select
                       aria-label={`Milestone status for ${ms.title}`}
                       className="w-36"
+                      disabled={updatingMilestoneId === ms.id}
                       value={ms.status}
                       onChange={(e) =>
                         handleMilestoneStatus(

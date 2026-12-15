@@ -10,6 +10,7 @@ import {
   Plus,
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
+import { safeFetchJson } from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type { GeneratedReportRecord } from "@/lib/services/reports";
 import {
@@ -61,31 +62,28 @@ export function ReportsClient({
   const latestMetrics = (latestReport?.metrics ?? {}) as Record<string, number>;
 
   async function generateReport(reportType: "daily" | "weekly") {
+    if (busyType !== null) return;
     setError(null);
     setBusyType(reportType);
     try {
-      const res = await fetch("/api/reports", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reportType }),
-      });
-      const data = (await res.json()) as {
-        report?: GeneratedReportRecord;
-        error?: string;
-      };
-      if (!res.ok || !data.report) {
-        setError(data.error ?? "Failed to generate operational report.");
-        notify({
-          tone: "error",
-          title: "Report failed",
-          description: data.error,
-        });
+      const result = await safeFetchJson<{ report?: GeneratedReportRecord }>(
+        "/api/reports",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reportType }),
+        }
+      );
+      if (!result.ok || !result.data?.report) {
+        const msg = result.error ?? "Failed to generate report.";
+        setError(msg);
+        notify({ tone: "error", title: "Report failed", description: msg });
         return;
       }
-      setReports((prev) => [data.report!, ...prev]);
+      setReports((prev) => [result.data!.report!, ...prev]);
       notify({
         tone: "success",
-        title: `${formatLabel(reportType)} report generated`,
+        title: `${formatLabel(reportType)} report ready`,
       });
       router.refresh();
     } finally {
@@ -130,14 +128,8 @@ export function ReportsClient({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="heading-4 text-white">Operational Reports</h1>
-          <p className="body-6 text-neutral-400">
-            Daily and weekly summaries covering active projects, overdue tasks,
-            blockers, leads, and team workload in IST.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="heading-4 text-white">Reports</h1>
 
         <div className="flex flex-wrap items-center gap-2">
           {filtered.length > 0 ? (
@@ -238,8 +230,8 @@ export function ReportsClient({
       {filtered.length === 0 ? (
         <EmptyState
           icon={<FileText size={20} />}
-          title="No operational reports match"
-          description="Generate a daily or weekly report above, or ask the AI Assistant to prepare today's business report."
+          title="No reports found"
+          description="Generate a daily or weekly report using the buttons above."
         />
       ) : (
         <div className="space-y-4">
@@ -288,13 +280,14 @@ export function ReportsClient({
                       size="xsm"
                       variant="ghost"
                       onClick={() => {
-                        void navigator.clipboard.writeText(
-                          report.summary_markdown
-                        );
-                        notify({
-                          tone: "success",
-                          title: "Copied report summary",
-                        });
+                        void navigator.clipboard
+                          .writeText(report.summary_markdown)
+                          .then(() =>
+                            notify({ tone: "success", title: "Copied summary" })
+                          )
+                          .catch(() =>
+                            notify({ tone: "error", title: "Could not copy summary" })
+                          );
                       }}
                     >
                       <Copy size={13} />

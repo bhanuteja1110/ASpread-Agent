@@ -1,7 +1,6 @@
 import { requireAuthenticatedActor } from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
-import { getIntegrationHealth } from "@/lib/env";
 import type { Conversation, Message } from "@/lib/domain/types";
 import { loadAuthorizedConversationMessages } from "@/app/api/assistant/conversations/route";
 import { AssistantChatClient } from "@/components/modules/assistant/AssistantChatClient";
@@ -37,17 +36,11 @@ export default async function AssistantPage() {
       )) as Message[])
     : [];
 
-  const health = getIntegrationHealth();
-  const providerLabel = health.aiProviderConfigured
-    ? `${health.aiProvider} (${health.aiModel})`
-    : "Deterministic Tool Planner (Mock LLM)";
-
   return (
     <AssistantChatClient
       initialConversations={conversations}
       initialMessages={messages}
       initialActiveConversationId={activeId}
-      providerLabel={providerLabel}
     />
   );
 }

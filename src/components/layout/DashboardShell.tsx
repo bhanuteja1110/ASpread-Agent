@@ -35,6 +35,7 @@ import {
 import type { AuthenticatedActor } from "@/lib/domain/types";
 import { formatISTDateTime } from "@/lib/domain/dates";
 import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
+import { safeFetchJson } from "@/lib/http/client";
 import { cn, formatLabel } from "@/lib/utils";
 import { Badge, Button, buttonClasses, Input } from "@/components/ui/primitives";
 import { ModalDialog, ToastProvider } from "@/components/ui/overlays";
@@ -61,43 +62,43 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Overview",
     href: "/",
     icon: SquaresFour,
-    description: "Live metrics and priorities",
+    description: "Metrics and priorities",
   },
   {
-    label: "AI Assistant",
+    label: "Assistant",
     href: "/assistant",
     icon: ChatText,
-    description: "Natural language command chat",
+    description: "Workspace chat and commands",
   },
   {
     label: "Projects",
     href: "/projects",
     icon: FolderSimple,
-    description: "Client deliverables and milestones",
+    description: "Deliverables and milestones",
   },
   {
     label: "Tasks",
     href: "/tasks",
     icon: CheckSquare,
-    description: "Boards, blockers, and assignments",
+    description: "Assignments and blockers",
   },
   {
     label: "Team",
     href: "/team",
     icon: UsersThree,
-    description: "Roles, workload, and Telegram links",
+    description: "Members and Telegram links",
   },
   {
     label: "Clients",
     href: "/clients",
     icon: Buildings,
-    description: "Enquiry pipeline and follow ups",
+    description: "Enquiries and follow up tracking",
   },
   {
     label: "Automations",
     href: "/automations",
     icon: Lightning,
-    description: "n8n workflows and schedules",
+    description: "Workflows and schedules",
   },
   {
     label: "Reports",
@@ -115,7 +116,7 @@ const NAV_ITEMS: readonly NavItem[] = [
     label: "Settings",
     href: "/settings",
     icon: GearSix,
-    description: "Workspace, AI, Telegram, and security",
+    description: "Workspace, integrations, and access",
   },
 ];
 
@@ -292,7 +293,7 @@ export function DashboardShell({
   async function handleSignOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/signout", { method: "POST" });
+      await safeFetchJson("/api/auth/signout", { method: "POST" });
       router.push("/login");
       router.refresh();
     } finally {

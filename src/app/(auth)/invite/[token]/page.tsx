@@ -19,7 +19,7 @@ export default async function InvitePage({
       <InviteAcceptClient
         token={token}
         valid={false}
-        errorMessage="Server configuration is incomplete. Ask your administrator to configure Supabase keys."
+        errorMessage="Invitation verification is temporarily unavailable. Contact your workspace administrator."
       />
     );
   }
