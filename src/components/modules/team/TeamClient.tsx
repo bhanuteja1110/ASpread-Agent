@@ -394,11 +394,16 @@ export function TeamClient({
 
       {/* Team Directory */}
       <Card className="space-y-4">
-        <div className="flex items-center gap-2">
-          <UsersThree size={18} className="text-blue-400" />
-          <h2 className="title-3 text-white">
-            Members ({members.length})
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <UsersThree size={18} className="text-blue-400" />
+            <h2 className="title-3 text-white">
+              Members ({members.length})
+            </h2>
+          </div>
+          {canManageTeam && !canManageRoles ? (
+            <Badge tone="neutral">Owner role required to change roles</Badge>
+          ) : null}
         </div>
 
         {members.length === 0 ? (
@@ -409,9 +414,17 @@ export function TeamClient({
           />
         ) : (
           <div className="space-y-3">
-            {members.map((member) => {
-              const contact = member.telegramContact;
-              const verified = Boolean(contact?.is_verified);
+            {(() => {
+              const activeOwnerCount = members.filter(
+                (m) => m.role === "owner" && m.isActive
+              ).length;
+              return members.map((member) => {
+                const contact = member.telegramContact;
+                const verified = Boolean(contact?.is_verified);
+                const isLastActiveOwner =
+                  member.role === "owner" &&
+                  member.isActive &&
+                  activeOwnerCount <= 1;
               const contactTag = contact?.telegram_username
                 ? `@${contact.telegram_username}${contact.telegram_chat_id ? ` · ${contact.telegram_chat_id}` : " (awaiting /start)"}`
                 : contact?.telegram_chat_id
@@ -450,8 +463,15 @@ export function TeamClient({
                     {canManageRoles ? (
                       <Select
                         aria-label={`Role for ${member.fullName}`}
+                        title={
+                          isLastActiveOwner
+                            ? "Promote another member to Owner before changing the last Owner role"
+                            : undefined
+                        }
                         className="w-32"
-                        disabled={updatingUserId === member.userId}
+                        disabled={
+                          updatingUserId === member.userId || isLastActiveOwner
+                        }
                         value={member.role}
                         onChange={(e) =>
                           void handleRoleChange(
@@ -503,7 +523,8 @@ export function TeamClient({
                   </div>
                 </SurfaceTile>
               );
-            })}
+              });
+            })()}
           </div>
         )}
       </Card>
