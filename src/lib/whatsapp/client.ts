@@ -143,12 +143,12 @@ export async function sendWhatsAppMessage(
         message_type: "text",
         body_preview: params.body.slice(0, 240),
         status: "failed",
-        delivery_mode: env.whatsappLiveConfigured ? "live" : "mock",
+        delivery_mode: env.whatsappOutboundConfigured ? "live" : "mock",
         error_message: msg,
       });
       return {
         ok: false,
-        deliveryMode: env.whatsappLiveConfigured ? "live" : "mock",
+        deliveryMode: env.whatsappOutboundConfigured ? "live" : "mock",
         status: "failed",
         providerMessageId: null,
         notificationLogId: null,

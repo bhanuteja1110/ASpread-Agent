@@ -1,13 +1,17 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  ArrowClockwise,
+  BookOpenText,
   ChatText,
   CheckCircle,
   Clock,
+  Eraser,
   PaperPlaneRight,
   Plus,
   ShieldWarning,
+  StopCircle,
   WarningCircle,
   Wrench,
 } from "@phosphor-icons/react";
@@ -30,6 +34,7 @@ const SAMPLE_COMMANDS = [
   "What is Rahul currently working on?",
   "Send a task reminder to Kiran",
   "Prepare today's business report",
+  "What services and packages does ASpread offer?",
 ];
 
 interface ChatToolResultView {
@@ -62,6 +67,59 @@ function createOptimisticMessage(params: {
   };
 }
 
+function renderInlineFormatted(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-[#181818] px-1.5 py-0.5 font-mono text-xs text-blue-300"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
+
+function FormattedMessageBody({ body }: { body: string }) {
+  const lines = body.split(/\r?\n/);
+  return (
+    <div className="body-6 space-y-1.5">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" />;
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />
+              <span>{renderInlineFormatted(trimmed.slice(2))}</span>
+            </div>
+          );
+        }
+        if (trimmed.startsWith("### ") || trimmed.startsWith("## ")) {
+          const clean = trimmed.replace(/^#{2,3}\s+/, "");
+          return (
+            <p key={idx} className="title-4 pt-1 text-white">
+              {clean}
+            </p>
+          );
+        }
+        return <p key={idx}>{renderInlineFormatted(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 export function AssistantChatClient({
   initialConversations,
   initialMessages,
@@ -82,10 +140,21 @@ export function AssistantChatClient({
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
   const [loadingThread, setLoadingThread] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedPrompt, setFailedPrompt] = useState<string | null>(null);
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [lastCitations, setLastCitations] = useState<string[]>([]);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   async function selectConversation(conversationId: string) {
     setError(null);
+    setFailedPrompt(null);
+    setConfirmClear(false);
     setLoadingThread(true);
     setActiveConversationId(conversationId);
     try {
@@ -109,29 +178,81 @@ export function AssistantChatClient({
   }
 
   function startNewChat() {
+    abortControllerRef.current?.abort();
     setActiveConversationId(null);
     setMessages([]);
     setError(null);
+    setFailedPrompt(null);
+    setConfirmClear(false);
+    setLastCitations([]);
   }
 
-  async function sendMessage(text: string) {
+  function stopGeneration() {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setSending(false);
+    setError("Response generation was stopped before completion.");
+  }
+
+  async function clearActiveConversation() {
+    if (!activeConversationId) {
+      startNewChat();
+      return;
+    }
+    setClearing(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/assistant/conversations?conversationId=${activeConversationId}`,
+        { method: "DELETE" }
+      );
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setError(data.error ?? "Could not clear conversation.");
+        return;
+      }
+      setMessages([]);
+      setConfirmClear(false);
+      setLastCitations([]);
+      const convRes = await fetch("/api/assistant/conversations");
+      if (convRes.ok) {
+        const convJson = (await convRes.json()) as {
+          conversations?: Conversation[];
+        };
+        if (convJson.conversations) setConversations(convJson.conversations);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear thread.");
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  async function sendMessage(text: string, isRetry = false) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setError(null);
+    setFailedPrompt(null);
     setSending(true);
 
-    const optimisticUserMsg = createOptimisticMessage({
-      conversationId: activeConversationId ?? "",
-      senderType: "user",
-      body: trimmed,
-    });
-    setMessages((prev) => [...prev, optimisticUserMsg]);
-    setInputText("");
+    if (!isRetry) {
+      const optimisticUserMsg = createOptimisticMessage({
+        conversationId: activeConversationId ?? "",
+        senderType: "user",
+        body: trimmed,
+      });
+      setMessages((prev) => [...prev, optimisticUserMsg]);
+      setInputText("");
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const res = await fetch("/api/assistant/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           conversationId: activeConversationId ?? undefined,
           message: trimmed,
@@ -141,10 +262,12 @@ export function AssistantChatClient({
         conversationId?: string;
         replyText?: string;
         toolResults?: ChatToolResultView[];
+        knowledgeCitations?: string[];
         error?: string;
       };
 
       if (!res.ok || !data.replyText) {
+        setFailedPrompt(trimmed);
         setError(data.error ?? "Assistant request failed.");
         return;
       }
@@ -152,6 +275,8 @@ export function AssistantChatClient({
       if (!activeConversationId && data.conversationId) {
         setActiveConversationId(data.conversationId);
       }
+
+      setLastCitations(data.knowledgeCitations ?? []);
 
       const assistantMsg = createOptimisticMessage({
         conversationId: data.conversationId ?? activeConversationId ?? "",
@@ -164,7 +289,6 @@ export function AssistantChatClient({
       });
       setMessages((prev) => [...prev, assistantMsg]);
 
-      // Refresh conversation sidebar cleanly
       const convRes = await fetch("/api/assistant/conversations");
       if (convRes.ok) {
         const convJson = (await convRes.json()) as {
@@ -175,10 +299,16 @@ export function AssistantChatClient({
         }
       }
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        setFailedPrompt(trimmed);
+        return;
+      }
+      setFailedPrompt(trimmed);
       setError(
         err instanceof Error ? err.message : "Failed to reach assistant API."
       );
     } finally {
+      abortControllerRef.current = null;
       setSending(false);
     }
   }
@@ -198,15 +328,49 @@ export function AssistantChatClient({
             <Badge tone="neutral">Text Chat Only</Badge>
           </div>
           <p className="body-6 text-neutral-400">
-            Execute permitted studio operations, query tasks or team status,
-            dispatch WhatsApp reminders, and queue approvals.
+            Execute permitted studio operations, query tasks or team workload,
+            retrieve ASpread knowledge, dispatch WhatsApp alerts, and queue
+            approvals.
           </p>
         </div>
 
-        <Button variant="secondary" size="sm" onClick={startNewChat}>
-          <Plus size={15} />
-          New Chat
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {activeConversationId && messages.length > 0 ? (
+            confirmClear ? (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="danger"
+                  size="sm"
+                  disabled={clearing}
+                  onClick={() => void clearActiveConversation()}
+                >
+                  {clearing ? "Clearing..." : "Confirm Clear"}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmClear(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setConfirmClear(true)}
+              >
+                <Eraser size={15} />
+                Clear Thread
+              </Button>
+            )
+          ) : null}
+
+          <Button variant="primary" size="sm" onClick={startNewChat}>
+            <Plus size={15} />
+            New Chat
+          </Button>
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-4">
@@ -218,7 +382,7 @@ export function AssistantChatClient({
               No saved chats yet. Start with a command on the right.
             </p>
           ) : (
-            <div className="space-y-2 max-h-[520px] overflow-y-auto">
+            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
               {conversations.map((conv) => {
                 const active = conv.id === activeConversationId;
                 return (
@@ -234,7 +398,9 @@ export function AssistantChatClient({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="body-5 truncate">{conv.title}</span>
-                      <Badge tone={conv.channel === "whatsapp" ? "green" : "neutral"}>
+                      <Badge
+                        tone={conv.channel === "whatsapp" ? "green" : "neutral"}
+                      >
                         {formatLabel(conv.channel)}
                       </Badge>
                     </div>
@@ -266,7 +432,8 @@ export function AssistantChatClient({
                 </div>
                 <p className="body-6 text-neutral-400">
                   Every command verifies your organization, role permissions,
-                  and approval gates independently on the server.
+                  approval gates, and ASpread knowledge base independently on
+                  the server.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {SAMPLE_COMMANDS.map((cmd) => (
@@ -298,13 +465,13 @@ export function AssistantChatClient({
                     }`}
                   >
                     <div
-                      className={`max-w-[85%] rounded-2xl border p-3 ${
+                      className={`max-w-[85%] rounded-2xl border p-3.5 ${
                         isUser
                           ? "border-blue-500/40 bg-blue-600/15 text-white"
                           : "border-[#313131] bg-[#272727] text-neutral-100"
                       }`}
                     >
-                      <div className="mb-1 flex items-center gap-2">
+                      <div className="mb-1.5 flex items-center gap-2">
                         <span className="caption-3 text-neutral-300">
                           {isUser
                             ? msg.sender_type === "whatsapp_user"
@@ -316,43 +483,67 @@ export function AssistantChatClient({
                           {formatISTDateTime(msg.created_at)}
                         </span>
                       </div>
-                      <p className="body-6 whitespace-pre-wrap">{msg.body}</p>
+
+                      <FormattedMessageBody body={msg.body} />
 
                       {results.length > 0 ? (
                         <div className="mt-3 space-y-2 border-t border-[#313131] pt-2">
-                          {results.map((tool, idx) => (
-                            <SurfaceTile
-                              key={`${tool.toolName}-${idx}`}
-                              className="flex flex-wrap items-center justify-between gap-2 bg-[#1F1F1F] px-2.5 py-1.5"
-                            >
-                              <div className="flex items-center gap-2">
-                                <Wrench size={14} className="text-blue-400" />
-                                <span className="font-mono text-xs text-white">
-                                  {tool.toolName}
-                                </span>
-                              </div>
-                              <Badge
-                                tone={
-                                  tool.status === "success"
-                                    ? "green"
-                                    : tool.status === "pending_approval"
-                                      ? "amber"
-                                      : tool.status === "clarification"
-                                        ? "blue"
-                                        : "red"
-                                }
+                          {results.map((tool, idx) => {
+                            const toolKey = `${msg.id}-${tool.toolName}-${idx}`;
+                            const isExpanded = Boolean(expandedTools[toolKey]);
+                            return (
+                              <SurfaceTile
+                                key={toolKey}
+                                className="space-y-1.5 bg-[#1F1F1F] px-2.5 py-2"
                               >
-                                {tool.status === "success" ? (
-                                  <CheckCircle size={12} />
-                                ) : tool.status === "pending_approval" ? (
-                                  <ShieldWarning size={12} />
-                                ) : (
-                                  <WarningCircle size={12} />
-                                )}
-                                {formatLabel(tool.status)}
-                              </Badge>
-                            </SurfaceTile>
-                          ))}
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedTools((prev) => ({
+                                        ...prev,
+                                        [toolKey]: !prev[toolKey],
+                                      }))
+                                    }
+                                    className="flex items-center gap-2 text-left cursor-pointer"
+                                  >
+                                    <Wrench
+                                      size={14}
+                                      className="text-blue-400"
+                                    />
+                                    <span className="font-mono text-xs text-white">
+                                      {tool.toolName}
+                                    </span>
+                                  </button>
+                                  <Badge
+                                    tone={
+                                      tool.status === "success"
+                                        ? "green"
+                                        : tool.status === "pending_approval"
+                                          ? "amber"
+                                          : tool.status === "clarification"
+                                            ? "blue"
+                                            : "red"
+                                    }
+                                  >
+                                    {tool.status === "success" ? (
+                                      <CheckCircle size={12} />
+                                    ) : tool.status === "pending_approval" ? (
+                                      <ShieldWarning size={12} />
+                                    ) : (
+                                      <WarningCircle size={12} />
+                                    )}
+                                    {formatLabel(tool.status)}
+                                  </Badge>
+                                </div>
+                                {isExpanded ? (
+                                  <p className="caption-5 text-neutral-400">
+                                    {tool.message}
+                                  </p>
+                                ) : null}
+                              </SurfaceTile>
+                            );
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -362,16 +553,56 @@ export function AssistantChatClient({
             )}
 
             {sending ? (
-              <div className="flex items-center gap-2 rounded-xl border border-[#313131] bg-[#272727] p-3">
-                <Clock size={16} className="text-blue-400 animate-pulse" />
-                <span className="body-6 text-neutral-300">
-                  Verifying permissions and executing studio tools...
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#313131] bg-[#272727] p-3">
+                <div className="flex items-center gap-2">
+                  <Clock size={16} className="text-blue-400 animate-pulse" />
+                  <span className="body-6 text-neutral-300">
+                    Verifying permissions and executing studio tools...
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  onClick={stopGeneration}
+                >
+                  <StopCircle size={15} />
+                  Stop
+                </Button>
               </div>
             ) : null}
           </div>
 
-          {error ? <InlineAlert tone="error" message={error} /> : null}
+          {lastCitations.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 border-t border-[#313131] pt-2">
+              <span className="caption-5 inline-flex items-center gap-1 text-neutral-400">
+                <BookOpenText size={13} className="text-blue-400" />
+                Knowledge Sources:
+              </span>
+              {lastCitations.map((doc) => (
+                <Badge key={doc} tone="blue">
+                  {doc}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          {error ? (
+            <div className="space-y-2">
+              <InlineAlert tone="error" message={error} />
+              {failedPrompt ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void sendMessage(failedPrompt, true)}
+                >
+                  <ArrowClockwise size={14} />
+                  Retry Failed Message
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
 
           <form onSubmit={handleSubmit} className="space-y-2 pt-2">
             <Textarea

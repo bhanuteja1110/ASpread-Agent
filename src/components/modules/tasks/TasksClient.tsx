@@ -25,6 +25,7 @@ import {
   EmptyState,
   InlineAlert,
   Input,
+  PaginationControls,
   Select,
   SurfaceTile,
   Textarea,
@@ -72,6 +73,8 @@ export function TasksClient({
   const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
 
   const [showCreate, setShowCreate] = useState(false);
   const [title, setTitle] = useState("");
@@ -389,73 +392,84 @@ export function TasksClient({
         />
       ) : (
         <div className="space-y-3">
-          {filtered.map((task) => {
-            const overdue = isOverdue(task.due_at, task.status);
-            return (
-              <Card
-                key={task.id}
-                className="flex flex-wrap items-center justify-between gap-4"
-              >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/tasks/${task.id}`}
-                      className="title-4 text-white hover:text-blue-400 transition-colors duration-300"
-                    >
-                      {task.title}
-                    </Link>
-                    <Badge tone={priorityTone(task.priority)}>
-                      {formatLabel(task.priority)}
-                    </Badge>
-                    {overdue ? <Badge tone="red">Overdue</Badge> : null}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 caption-5 text-neutral-400">
-                    <span>
-                      Assignee:{" "}
-                      {task.primary_assignee_id
-                        ? teamMap.get(task.primary_assignee_id) ?? "Assigned"
-                        : "Unassigned"}
-                    </span>
-                    {task.project_id ? (
+          {filtered
+            .slice((page - 1) * pageSize, page * pageSize)
+            .map((task) => {
+              const overdue = isOverdue(task.due_at, task.status);
+              return (
+                <Card
+                  key={task.id}
+                  className="flex flex-wrap items-center justify-between gap-4"
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/tasks/${task.id}`}
+                        className="title-4 text-white hover:text-blue-400 transition-colors duration-300"
+                      >
+                        {task.title}
+                      </Link>
+                      <Badge tone={priorityTone(task.priority)}>
+                        {formatLabel(task.priority)}
+                      </Badge>
+                      {overdue ? <Badge tone="red">Overdue</Badge> : null}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 caption-5 text-neutral-400">
                       <span>
-                        Project:{" "}
-                        {projectMap.get(task.project_id) ?? "Linked Project"}
+                        Assignee:{" "}
+                        {task.primary_assignee_id
+                          ? teamMap.get(task.primary_assignee_id) ?? "Assigned"
+                          : "Unassigned"}
                       </span>
+                      {task.project_id ? (
+                        <span>
+                          Project:{" "}
+                          {projectMap.get(task.project_id) ?? "Linked Project"}
+                        </span>
+                      ) : null}
+                      <span>Due {formatISTDate(task.due_at)}</span>
+                    </div>
+                    {task.blocker_reason ? (
+                      <SurfaceTile className="mt-2 border-red-900/60 py-1.5">
+                        <p className="caption-4 text-red-300">
+                          Blocker: {task.blocker_reason}
+                        </p>
+                      </SurfaceTile>
                     ) : null}
-                    <span>Due {formatISTDate(task.due_at)}</span>
                   </div>
-                  {task.blocker_reason ? (
-                    <SurfaceTile className="mt-2 border-red-900/60 py-1.5">
-                      <p className="caption-4 text-red-300">
-                        Blocker: {task.blocker_reason}
-                      </p>
-                    </SurfaceTile>
-                  ) : null}
-                </div>
 
-                <div className="flex items-center gap-2">
-                  <Badge tone={taskStatusTone(task.status)}>
-                    {formatLabel(task.status)}
-                  </Badge>
-                  <div className="w-36">
-                    <Select
-                      aria-label={`Change status for ${task.title}`}
-                      value={task.status}
-                      onChange={(e) =>
-                        quickStatusUpdate(task.id, e.target.value as TaskStatus)
-                      }
-                    >
-                      {TASK_STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {formatLabel(st)}
-                        </option>
-                      ))}
-                    </Select>
+                  <div className="flex items-center gap-2">
+                    <Badge tone={taskStatusTone(task.status)}>
+                      {formatLabel(task.status)}
+                    </Badge>
+                    <div className="w-36">
+                      <Select
+                        aria-label={`Change status for ${task.title}`}
+                        value={task.status}
+                        onChange={(e) =>
+                          quickStatusUpdate(
+                            task.id,
+                            e.target.value as TaskStatus
+                          )
+                        }
+                      >
+                        {TASK_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {formatLabel(st)}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
                   </div>
-                </div>
-              </Card>
-            );
-          })}
+                </Card>
+              );
+            })}
+          <PaginationControls
+            page={Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)))}
+            totalItems={filtered.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+          />
         </div>
       )}
     </div>

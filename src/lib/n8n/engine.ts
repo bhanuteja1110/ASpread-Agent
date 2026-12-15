@@ -398,6 +398,35 @@ export async function runProgressCheckBatch(
   const overdueTasks = tasks.filter((t) => isOverdue(t.due_at, t.status, now));
   const blockedTasks = tasks.filter((t) => t.status === "blocked");
 
+  let ownerNotified = false;
+  if (overdueTasks.length > 0 || blockedTasks.length > 0) {
+    const ownerActor = await resolveN8nActor(db, organizationId);
+    if (ownerActor) {
+      const alertText = `ASpread Progress Alert: ${overdueTasks.length} overdue task(s) and ${blockedTasks.length} blocked task(s) need attention.`;
+      const waResult = await sendWhatsAppMessage(db, {
+        organizationId,
+        recipientUserId: ownerActor.userId,
+        messageType: "text",
+        body: alertText,
+        templateName: "aspread_task_notification",
+        actorUserId: ownerActor.userId,
+        actorChannel: "n8n",
+      });
+      if (!waResult.ok) {
+        await db.from("notification_logs").insert({
+          organization_id: organizationId,
+          recipient_user_id: ownerActor.userId,
+          channel: "in_app",
+          message_type: "text",
+          body_preview: alertText,
+          status: "sent",
+          delivery_mode: "live",
+        });
+      }
+      ownerNotified = true;
+    }
+  }
+
   await recordAutomationRun(db, {
     organizationId,
     workflowCode,
@@ -407,6 +436,7 @@ export async function runProgressCheckBatch(
     summary: {
       overdueTasks: overdueTasks.length,
       blockedTasks: blockedTasks.length,
+      ownerNotified,
     },
   });
 
@@ -440,13 +470,39 @@ export async function runDailyReportBatch(
   }
 
   const report = await generateOperationalReport(db, actor, "daily", "n8n");
+  const digestText = report.summary_markdown.slice(0, 800);
+  const waResult = await sendWhatsAppMessage(db, {
+    organizationId,
+    recipientUserId: actor.userId,
+    messageType: "text",
+    body: digestText,
+    templateName: "aspread_daily_report",
+    actorUserId: actor.userId,
+    actorChannel: "n8n",
+  });
+  if (!waResult.ok) {
+    await db.from("notification_logs").insert({
+      organization_id: organizationId,
+      recipient_user_id: actor.userId,
+      channel: "in_app",
+      message_type: "text",
+      body_preview: digestText.slice(0, 240),
+      status: "sent",
+      delivery_mode: "live",
+    });
+  }
+
   await recordAutomationRun(db, {
     organizationId,
     workflowCode,
     triggerSource,
     status: "success",
     idempotencyKey,
-    summary: { reportId: report.id, ...report.metrics },
+    summary: {
+      reportId: report.id,
+      ownerNotifiedViaWhatsApp: waResult.ok,
+      ...report.metrics,
+    },
   });
 
   return { reportId: report.id };

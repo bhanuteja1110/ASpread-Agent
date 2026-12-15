@@ -1,8 +1,19 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AuthError } from "@/lib/auth/session";
+import { RateLimitError } from "@/lib/http/rate-limit";
 
 export function apiErrorResponse(error: unknown): NextResponse {
+  if (error instanceof RateLimitError) {
+    return NextResponse.json(
+      { error: error.message },
+      {
+        status: 429,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      }
+    );
+  }
+
   if (error instanceof AuthError) {
     return NextResponse.json(
       { error: error.message },

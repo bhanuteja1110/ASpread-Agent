@@ -4,6 +4,8 @@ import type {
   ActionLog,
   Approval,
   AuthenticatedActor,
+  AutomationConfig,
+  AutomationRun,
   MemberRole,
   Project,
   Task,
@@ -23,6 +25,15 @@ export interface TeamWorkloadRow {
   phoneE164: string | null;
 }
 
+export interface AutomationHealthSummary {
+  totalWorkflows: number;
+  enabledWorkflows: number;
+  recentFailures: number;
+  lastRunAt: string | null;
+  configs: AutomationConfig[];
+  recentRuns: AutomationRun[];
+}
+
 export interface OverviewSnapshot {
   metrics: {
     activeProjects: number;
@@ -39,6 +50,7 @@ export interface OverviewSnapshot {
   teamWorkload: TeamWorkloadRow[];
   recentActivity: ActionLog[];
   pendingApprovals: Approval[];
+  automationHealth: AutomationHealthSummary;
 }
 
 export async function getOverviewSnapshot(
@@ -52,37 +64,36 @@ export async function getOverviewSnapshot(
 
   const [
     projectsRes,
-    tasksRes,
+    allOrgTasksRes,
+    taskAssigneesRes,
     membersRes,
-    profilesRes,
     waContactsRes,
     activityRes,
     approvalsRes,
+    autoConfigsRes,
+    autoRunsRes,
   ] = await Promise.all([
     db
       .from("projects")
       .select("*")
       .eq("organization_id", actor.organizationId)
       .order("deadline_at", { ascending: true, nullsFirst: false }),
+    db
+      .from("tasks")
+      .select("*")
+      .eq("organization_id", actor.organizationId)
+      .order("due_at", { ascending: true, nullsFirst: false }),
     isManagerUp
-      ? db
-          .from("tasks")
-          .select("*")
-          .eq("organization_id", actor.organizationId)
-          .order("due_at", { ascending: true, nullsFirst: false })
+      ? Promise.resolve({ data: [] })
       : db
-          .from("tasks")
-          .select("*")
+          .from("task_assignees")
+          .select("task_id")
           .eq("organization_id", actor.organizationId)
-          .or(
-            `primary_assignee_id.eq.${actor.userId},created_by.eq.${actor.userId}`
-          )
-          .order("due_at", { ascending: true, nullsFirst: false }),
+          .eq("user_id", actor.userId),
     db
       .from("memberships")
       .select("user_id, role, is_active")
       .eq("organization_id", actor.organizationId),
-    db.from("profiles").select("id, full_name, email, job_title, phone_e164"),
     db
       .from("whatsapp_contacts")
       .select("user_id, phone_e164, is_verified")
@@ -115,15 +126,52 @@ export async function getOverviewSnapshot(
           .eq("status", "pending")
           .eq("requested_by", actor.userId)
           .order("created_at", { ascending: false }),
+    db
+      .from("automation_configs")
+      .select("*")
+      .eq("organization_id", actor.organizationId)
+      .order("workflow_code", { ascending: true }),
+    isManagerUp
+      ? db
+          .from("automation_runs")
+          .select("*")
+          .eq("organization_id", actor.organizationId)
+          .order("created_at", { ascending: false })
+          .limit(10)
+      : Promise.resolve({ data: [] }),
   ]);
 
-  const projects = (projectsRes.data ?? []) as Project[];
-  const tasks = (tasksRes.data ?? []) as Task[];
   const members = (membersRes.data ?? []) as Array<{
     user_id: string;
     role: MemberRole;
     is_active: boolean;
   }>;
+  const memberIds = Array.from(new Set(members.map((m) => m.user_id)));
+
+  const profilesRes =
+    memberIds.length > 0
+      ? await db
+          .from("profiles")
+          .select("id, full_name, email, job_title, phone_e164")
+          .in("id", memberIds)
+      : { data: [] };
+
+  const projects = (projectsRes.data ?? []) as Project[];
+  const rawTasks = (allOrgTasksRes.data ?? []) as Task[];
+  const assignedTaskIds = new Set(
+    (taskAssigneesRes.data ?? []).map((a: { task_id: string }) => a.task_id)
+  );
+
+  // Member isolation including multi-assignee task_assignees
+  const tasks = isManagerUp
+    ? rawTasks
+    : rawTasks.filter(
+        (t) =>
+          t.primary_assignee_id === actor.userId ||
+          t.created_by === actor.userId ||
+          assignedTaskIds.has(t.id)
+      );
+
   const profiles = (profilesRes.data ?? []) as Array<{
     id: string;
     full_name: string;
@@ -138,6 +186,8 @@ export async function getOverviewSnapshot(
   }>;
   const recentActivity = (activityRes.data ?? []) as ActionLog[];
   const pendingApprovals = (approvalsRes.data ?? []) as Approval[];
+  const autoConfigs = (autoConfigsRes.data ?? []) as AutomationConfig[];
+  const autoRuns = (autoRunsRes.data ?? []) as AutomationRun[];
 
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
   const waMap = new Map(
@@ -190,6 +240,10 @@ export async function getOverviewSnapshot(
     };
   });
 
+  const enabledWorkflows = autoConfigs.filter((c) => c.is_enabled).length;
+  const recentFailures = autoRuns.filter((r) => r.status === "failed").length;
+  const lastRunAt = autoRuns[0]?.created_at ?? null;
+
   return {
     metrics: {
       activeProjects,
@@ -206,5 +260,13 @@ export async function getOverviewSnapshot(
     teamWorkload,
     recentActivity,
     pendingApprovals,
+    automationHealth: {
+      totalWorkflows: autoConfigs.length,
+      enabledWorkflows,
+      recentFailures,
+      lastRunAt,
+      configs: autoConfigs,
+      recentRuns: autoRuns,
+    },
   };
 }

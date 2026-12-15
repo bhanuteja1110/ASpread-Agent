@@ -85,6 +85,7 @@ export const DEFAULT_AI_TOOL_MATRIX: Record<
     send_whatsapp: { allowed: true, requiresOwnerApproval: false },
     generate_report: { allowed: true, requiresOwnerApproval: false },
     request_approval: { allowed: true, requiresOwnerApproval: false },
+    search_knowledge: { allowed: true, requiresOwnerApproval: false },
   },
   admin: {
     create_task: { allowed: true, requiresOwnerApproval: false },
@@ -101,6 +102,7 @@ export const DEFAULT_AI_TOOL_MATRIX: Record<
     send_whatsapp: { allowed: true, requiresOwnerApproval: false },
     generate_report: { allowed: true, requiresOwnerApproval: false },
     request_approval: { allowed: true, requiresOwnerApproval: false },
+    search_knowledge: { allowed: true, requiresOwnerApproval: false },
   },
   manager: {
     create_task: { allowed: true, requiresOwnerApproval: false },
@@ -117,6 +119,7 @@ export const DEFAULT_AI_TOOL_MATRIX: Record<
     send_whatsapp: { allowed: true, requiresOwnerApproval: false },
     generate_report: { allowed: true, requiresOwnerApproval: false },
     request_approval: { allowed: true, requiresOwnerApproval: false },
+    search_knowledge: { allowed: true, requiresOwnerApproval: false },
   },
   member: {
     create_task: { allowed: false, requiresOwnerApproval: false },
@@ -133,6 +136,7 @@ export const DEFAULT_AI_TOOL_MATRIX: Record<
     send_whatsapp: { allowed: false, requiresOwnerApproval: false },
     generate_report: { allowed: false, requiresOwnerApproval: false },
     request_approval: { allowed: true, requiresOwnerApproval: false },
+    search_knowledge: { allowed: true, requiresOwnerApproval: false },
   },
 };
 

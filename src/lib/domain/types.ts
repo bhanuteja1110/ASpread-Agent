@@ -66,7 +66,8 @@ export type AIToolName =
   | "get_leads"
   | "send_whatsapp"
   | "generate_report"
-  | "request_approval";
+  | "request_approval"
+  | "search_knowledge";
 
 export type PermissionKey =
   | "projects:read"

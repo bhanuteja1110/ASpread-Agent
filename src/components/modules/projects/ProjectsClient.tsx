@@ -20,6 +20,7 @@ import {
   EmptyState,
   InlineAlert,
   Input,
+  PaginationControls,
   Select,
   SurfaceTile,
   Textarea,
@@ -55,6 +56,8 @@ export function ProjectsClient({
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
 
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
@@ -288,54 +291,64 @@ export function ProjectsClient({
           description="Create a new studio project or adjust your search and status filters."
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {filtered.map((project) => {
-            const overdue = isOverdue(project.deadline_at, project.status);
-            return (
-              <Link
-                key={project.id}
-                href={`/projects/${project.id}`}
-                className="block"
-              >
-                <Card className="h-full space-y-3 transition-colors duration-300 hover:border-blue-500/40">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <h2 className="title-3 truncate text-white">
-                        {project.name}
-                      </h2>
-                      <p className="caption-4 text-neutral-400">
-                        {project.client_name || "Internal Studio Project"}
-                      </p>
-                    </div>
-                    <Badge tone={statusTone(project.status)}>
-                      {formatLabel(project.status)}
-                    </Badge>
-                  </div>
+        <div className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {filtered
+              .slice((page - 1) * pageSize, page * pageSize)
+              .map((project) => {
+                const overdue = isOverdue(project.deadline_at, project.status);
+                return (
+                  <Link
+                    key={project.id}
+                    href={`/projects/${project.id}`}
+                    className="block"
+                  >
+                    <Card className="h-full space-y-3 transition-colors duration-300 hover:border-blue-500/40">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-0.5">
+                          <h2 className="title-3 truncate text-white">
+                            {project.name}
+                          </h2>
+                          <p className="caption-4 text-neutral-400">
+                            {project.client_name || "Internal Studio Project"}
+                          </p>
+                        </div>
+                        <Badge tone={statusTone(project.status)}>
+                          {formatLabel(project.status)}
+                        </Badge>
+                      </div>
 
-                  {project.description ? (
-                    <p className="body-6 line-clamp-2 text-neutral-400">
-                      {project.description}
-                    </p>
-                  ) : null}
+                      {project.description ? (
+                        <p className="body-6 line-clamp-2 text-neutral-400">
+                          {project.description}
+                        </p>
+                      ) : null}
 
-                  <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="caption-4 text-neutral-300">
-                      Owner:{" "}
-                      {project.owner_user_id
-                        ? teamMap.get(project.owner_user_id) ?? "Assigned"
-                        : "Unassigned"}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      {overdue ? <Badge tone="red">Overdue</Badge> : null}
-                      <span className="caption-5 text-neutral-400">
-                        Due {formatISTDate(project.deadline_at)}
-                      </span>
-                    </div>
-                  </SurfaceTile>
-                </Card>
-              </Link>
-            );
-          })}
+                      <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="caption-4 text-neutral-300">
+                          Owner:{" "}
+                          {project.owner_user_id
+                            ? teamMap.get(project.owner_user_id) ?? "Assigned"
+                            : "Unassigned"}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {overdue ? <Badge tone="red">Overdue</Badge> : null}
+                          <span className="caption-5 text-neutral-400">
+                            Due {formatISTDate(project.deadline_at)}
+                          </span>
+                        </div>
+                      </SurfaceTile>
+                    </Card>
+                  </Link>
+                );
+              })}
+          </div>
+          <PaginationControls
+            page={Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)))}
+            totalItems={filtered.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+          />
         </div>
       )}
     </div>

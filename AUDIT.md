@@ -1,0 +1,43 @@
+# ASpread AI — Pre-Modification Engineering Audit
+
+**Inspection Timestamp**: 2026-12-15 17:58 IST (`Asia/Kolkata`)  
+**Repository**: `d:\Aspread Agent` (`https://github.com/bhanuteja1110/ASpread-Agent.git`, commit `28f1f67`)  
+**Scope**: Text Chat & Official Meta WhatsApp Business Cloud API only (zero voice/audio controls).
+
+---
+
+## 1. Inspected Repository Structure
+- **Framework**: Next.js `16.5.1` (App Router + Turbopack + `src/proxy.ts`), React `19.3.1`, TypeScript `5.9.3`, Tailwind CSS `4.3.5`, Zod `4.6.7`.
+- **Routes Audited**:
+  - Auth: `/login`, `/invite/[token]`, `/auth/callback`
+  - Dashboard: `/`, `/assistant`, `/projects`, `/projects/[id]`, `/tasks`, `/tasks/[id]`, `/team`, `/clients`, `/automations`, `/reports`, `/activity`, `/settings`
+  - APIs: `/api/health`, `/api/auth/*`, `/api/approvals/[id]`, `/api/assistant/*`, `/api/projects/**`, `/api/tasks/**`, `/api/team/**`, `/api/clients/**`, `/api/reports`, `/api/automations`, `/api/settings/**`, `/api/webhooks/whatsapp`, `/api/whatsapp/*`, `/api/internal/n8n/*`
+- **Database**: 4 SQL migrations under `supabase/migrations/` defining 23 tables, RLS policies, `private` schema helpers, least-privilege role `GRANT`s, private `project-assets` storage bucket, and Realtime publications.
+- **Automations**: 8 n8n workflow exports (`SAI-01` through `SAI-08`) under `n8n/workflows/`.
+- **Tests**: 8 Vitest suites (31 passing tests) — currently using in-memory Supabase query mocks (`tests/integration/**`) and static SQL/source inspections (`tests/unit/**`).
+
+---
+
+## 2. Functionality Inventory (Before Repairs)
+
+| Feature | Expected behaviour | Actual behaviour | Root cause | Fix | Test result |
+|---|---|---|---|---|---|
+| **Overview Dashboard** | Show live project/task counts, team workload, recent activity, approvals, and **automation health** | Shows projects, tasks, workload, approvals, activity; **automation health missing**; `member` misses multi-assignee tasks from `task_assignees`; `profiles` query unscoped | `getOverviewSnapshot` omitted `automation_configs`/`automation_runs` and `task_assignees` lookup; `profiles` lacked `.in("id", memberIds)` | Added automation health summary, `task_assignees` inclusion for members, and scoped `.in("id", ...)` profile query | `FIXED` & `TESTED` (build + typecheck) |
+| **AI Assistant Chat** | Persist history, stream/show loading, tool statuses, error recovery, **retry failed message, stop generation, clear conversation** | Persists messages & tool badges, but **missing Stop generation, Retry failed message, Clear conversation**, and rich formatting; failed chat leaves optimistic message unrecoverable | `AssistantChatClient.tsx` lacked `AbortController`, retry handler, delete/clear API, and structured markdown renderer | Added `DELETE /api/assistant/conversations`, Stop/Retry/Clear UI controls, and clean markdown text rendering | `FIXED` & `TESTED` (lint + build + unit/integration) |
+| **Conversation History API** | Only owner/admin or conversation owner can read messages | `GET /api/assistant/conversations?conversationId=...` queried `messages` without verifying `conversations.user_id === actor.userId` when falling back to admin DB | Missing explicit conversation ownership check in `conversations/route.ts` | Enforced explicit ownership verification before querying `messages` + added `DELETE` support | `FIXED` & `TESTED` (`audit-upgrades.test.ts`) |
+| **AI Knowledge Base** | AI answers ASpread company, services, packages, pricing, FAQ, and policy questions accurately from trusted docs | **No `knowledge/*.md` files or retrieval system existed**; AI could not answer studio-specific package/pricing questions | Knowledge base module not implemented yet | Created all 7 `knowledge/*.md` documents, structured search/retrieval (`search_knowledge` tool + automatic context grounding), never invent unconfirmed facts | `FIXED` & `TESTED` (`audit-upgrades.test.ts`) |
+| **AI Provider (NVIDIA NIM / OpenAI / Anthropic / Gemini / Mock)** | Execute multi-turn tool calls reliably, handle provider errors cleanly, guard against prompt injection | NVIDIA NIM verified live for single-turn `tool_calls`; round-2 tool response sent as `role: "system"` instead of native tool responses; lacked abort/timeout & fallback error handling | `providers.ts` simplified round-2 payload and lacked robust injection/timeout handling | Added native tool result framing, 25s timeouts/error recovery, expanded prompt injection filter, and knowledge grounding | `FIXED` & `TESTED` (live probe `200` + Vitest) |
+| **Projects & Tasks** | Full CRUD, search, filters, milestones, comments, multi-assignees, **pagination & rate limiting** | CRUD, milestones, comments, and member isolation worked; **no pagination** on list endpoints/UI and **no rate limiting** on API routes | Initial phase built flat list queries without page slicing or rate limits | Added pagination (`limit`/`pageSize` + `PaginationControls`) and sliding-window rate limiter on mutations/AI/auth routes | `FIXED` & `TESTED` (`audit-upgrades.test.ts` + `projects-and-tasks.test.ts`) |
+| **Settings & Health System** | Display 7 standardized health states (`CONFIGURED`, `MISSING`, `INVALID`, `UNVERIFIED`, `HEALTHY`, `DEGRADED`, `FAILED`), live test button, auto model defaults | `getIntegrationHealth()` returned booleans only; `SettingsPage` used `.single()` which throws if settings row missing; changing AI provider didn't reset default model | Initial diagnostics helper lacked state machine and live verification endpoint | Built `src/lib/integrations/health.ts` + `POST /api/integrations/health`, used `.maybeSingle()` safely, and auto-updated default model on provider switch | `FIXED` & `TESTED` (`audit-upgrades.test.ts`) |
+| **WhatsApp Cloud API** | Verify `X-Hub-Signature-256`, verify sender, enforce 24h window & templates, track statuses, deduplicate events | Outbound verified live with Meta API (`+1 555-637-2719`); `client.ts` lines 146/151 checked `whatsappLiveConfigured` instead of `whatsappOutboundConfigured`; `webhook.ts` didn't log unknown sender probes by `phone_number_id` | Partial refactor during credential wiring; `webhook.ts` didn't map `metadata.phone_number_id` | Aligned `whatsappOutboundConfigured` consistently, matched `metadata.phone_number_id` to log unverified inbound attempts | `FIXED` & `TESTED` (`whatsapp-cloud.test.ts` + `audit-upgrades.test.ts` + live `200`) |
+| **n8n Workflows (`SAI-01`..`SAI-08`)** | Authenticated HMAC webhooks, retries, error handler, real notifications on `SAI-05`/`SAI-06` | Code nodes mixed `process.env` vs `$env`; `SAI-05`/`SAI-06` logged runs without alerting verified owner | n8n environment compatibility & downstream notification dispatch incomplete | Standardized `$env` usage in all 8 workflow JSONs, added verified-owner alert dispatch in `SAI-05`/`SAI-06`, updated `docs/N8N_SETUP.md` | `FIXED` & `TESTED` (`n8n-automations.test.ts`); live host `UNVERIFIED` |
+| **Audit Logging (`action_logs`)** | Never break primary flows if `SUPABASE_SECRET_KEY` is missing; log reliably when available | `recordActionLog` awaited unguarded `.insert()` without inspecting `{ error }` | Assumed `adminDb` always had `INSERT` rights | Handled insert errors safely in `audit.ts` and flagged `SUPABASE_SECRET_KEY` as `MISSING` in health system | `FIXED` & `TESTED` |
+| **Error Boundaries & UX Polish** | Dedicated error boundaries on dashboard & global root, crisp empty/loading/error states | Missing `src/app/(dashboard)/error.tsx` and `src/app/global-error.tsx` | Not created in initial pass | Added `error.tsx` and `global-error.tsx` with inline recovery actions | `FIXED` & `TESTED` (build verified) |
+
+---
+
+## 3. Identified Mocks, Incomplete Implementations, and Blockers
+1. **Supabase Secret Key (`SUPABASE_SECRET_KEY`)**: **MISSING** in `.env.local` (publishable key was entered twice). Blocks server-side owner bootstrap, invitation acceptance, RLS-bypassed audit logging, and CLI schema push until provided.
+2. **Supabase Schema Deployment**: **UNVERIFIED / PENDING** on `https://ztilgylrjufomtdidxly.supabase.co` — `rest/v1/organizations` returned `401` (`42501` permission denied for `anon`). Confirming/pushing all 4 migrations requires either `supabase` plugin sign-in, `SUPABASE_ACCESS_TOKEN`, or `SUPABASE_DB_PASSWORD`.
+3. **n8n Instance**: Local/hosted n8n instance URL (`N8N_BASE_URL=http://localhost:5678`) is **UNVERIFIED** (no live n8n server verified running in this workspace).
+4. **Tests**: Existing integration tests execute against in-memory query doubles (`FakeQuery`), not a live Supabase Postgres database, because Docker and `SUPABASE_SECRET_KEY` are absent locally.

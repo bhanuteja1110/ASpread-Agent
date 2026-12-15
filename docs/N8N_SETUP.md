@@ -11,8 +11,10 @@ Configure these environment variables on your n8n host/container before activati
 | `ASPREAD_APP_URL` | Base URL of your Next.js deployment | `https://aspread-ops.vercel.app` |
 | `ASPREAD_ORGANIZATION_ID` | Studio UUID from `public.organizations` | `11111111-1111-4111-8111-111111111111` |
 | `N8N_INTERNAL_WEBHOOK_SECRET` | Shared 32+ byte hex secret matching `.env.local` | `openssl rand -hex 32` |
+| `NODE_FUNCTION_ALLOW_BUILTIN` | Allows `crypto` module inside n8n Code nodes | `crypto` |
+| `N8N_BLOCK_ENV_ACCESS_IN_NODE` | Allows Code nodes to read `$env.*` secrets | `false` |
 
-> **Security Note**: Every n8n Code node computes `x-aspread-signature: sha256=HMAC_SHA256(secret, "${timestamp}.${rawBody}")` along with `x-aspread-timestamp` (5-minute replay window) and `x-idempotency-key`.
+> **Security Note**: Every n8n Code node computes `x-aspread-signature: sha256=HMAC_SHA256($env.N8N_INTERNAL_WEBHOOK_SECRET, "${timestamp}.${rawBody}")` along with `x-aspread-timestamp` (5-minute replay window) and `x-idempotency-key`.
 
 ## 2. Exported Workflows (`n8n/workflows/`)
 

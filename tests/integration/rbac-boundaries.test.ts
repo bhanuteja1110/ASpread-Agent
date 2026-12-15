@@ -65,6 +65,7 @@ describe("Phase 9: Comprehensive RBAC & AI Permission Matrix Verification", () =
 
     // Every defined tool in matrix resolves for all 4 roles
     const tools = Object.keys(DEFAULT_AI_TOOL_MATRIX.owner) as AIToolName[];
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
+    expect(tools).toContain("search_knowledge");
   });
 });

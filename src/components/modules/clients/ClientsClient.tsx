@@ -19,6 +19,7 @@ import {
   EmptyState,
   InlineAlert,
   Input,
+  PaginationControls,
   Select,
   SurfaceTile,
   Textarea,
@@ -61,6 +62,8 @@ export function ClientsClient({
   const [leads, setLeads] = useState(initialLeads);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
 
   const [showCreate, setShowCreate] = useState(false);
   const [companyName, setCompanyName] = useState("");
@@ -345,73 +348,83 @@ export function ClientsClient({
           description="Log a client lead manually or connect SAI-07-Client-Enquiry from n8n to capture website enquiries automatically."
         />
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {filtered.map((lead) => (
-            <Card key={lead.id} className="space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="title-3 truncate text-white">
-                    {lead.company_name}
-                  </h2>
-                  <p className="caption-4 text-neutral-400">
-                    {lead.contact_name}
-                    {lead.contact_email ? ` · ${lead.contact_email}` : ""}
-                  </p>
-                </div>
-                <Badge tone={leadStatusTone(lead.status)}>
-                  {formatLabel(lead.status)}
-                </Badge>
-              </div>
+        <div className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {filtered
+              .slice((page - 1) * pageSize, page * pageSize)
+              .map((lead) => (
+                <Card key={lead.id} className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="title-3 truncate text-white">
+                        {lead.company_name}
+                      </h2>
+                      <p className="caption-4 text-neutral-400">
+                        {lead.contact_name}
+                        {lead.contact_email ? ` · ${lead.contact_email}` : ""}
+                      </p>
+                    </div>
+                    <Badge tone={leadStatusTone(lead.status)}>
+                      {formatLabel(lead.status)}
+                    </Badge>
+                  </div>
 
-              <p className="body-6 text-neutral-300">{lead.requirements}</p>
+                  <p className="body-6 text-neutral-300">{lead.requirements}</p>
 
-              <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
-                <span className="caption-5 text-neutral-400">
-                  Owner:{" "}
-                  {lead.assigned_user_id
-                    ? teamMap.get(lead.assigned_user_id) ?? "Assigned"
-                    : "Unassigned"}{" "}
-                  · Source: {formatLabel(lead.source)}
-                </span>
-                <span className="caption-5 text-neutral-400">
-                  Follow up {formatISTDate(lead.next_follow_up_at)}
-                </span>
-              </SurfaceTile>
+                  <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="caption-5 text-neutral-400">
+                      Owner:{" "}
+                      {lead.assigned_user_id
+                        ? teamMap.get(lead.assigned_user_id) ?? "Assigned"
+                        : "Unassigned"}{" "}
+                      · Source: {formatLabel(lead.source)}
+                    </span>
+                    <span className="caption-5 text-neutral-400">
+                      Follow up {formatISTDate(lead.next_follow_up_at)}
+                    </span>
+                  </SurfaceTile>
 
-              {canEdit ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <Select
-                    aria-label={`Lead status for ${lead.company_name}`}
-                    className="w-44"
-                    value={lead.status}
-                    onChange={(e) =>
-                      void handleStatusChange(
-                        lead.id,
-                        e.target.value as LeadStatus
-                      )
-                    }
-                  >
-                    {LEAD_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {formatLabel(st)}
-                      </option>
-                    ))}
-                  </Select>
+                  {canEdit ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <Select
+                        aria-label={`Lead status for ${lead.company_name}`}
+                        className="w-44"
+                        value={lead.status}
+                        onChange={(e) =>
+                          void handleStatusChange(
+                            lead.id,
+                            e.target.value as LeadStatus
+                          )
+                        }
+                      >
+                        {LEAD_STATUSES.map((st) => (
+                          <option key={st} value={st}>
+                            {formatLabel(st)}
+                          </option>
+                        ))}
+                      </Select>
 
-                  {lead.status !== "won" ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => void convertLeadToProject(lead)}
-                    >
-                      Convert to Project
-                      <ArrowRight size={14} />
-                    </Button>
+                      {lead.status !== "won" ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void convertLeadToProject(lead)}
+                        >
+                          Convert to Project
+                          <ArrowRight size={14} />
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
-                </div>
-              ) : null}
-            </Card>
-          ))}
+                </Card>
+              ))}
+          </div>
+          <PaginationControls
+            page={Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)))}
+            totalItems={filtered.length}
+            pageSize={pageSize}
+            onPageChange={setPage}
+          />
         </div>
       )}
     </div>

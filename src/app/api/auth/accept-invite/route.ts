@@ -3,10 +3,12 @@ import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import { acceptInvitationSchema } from "@/lib/domain/schemas";
 import { hashTokenSha256 } from "@/lib/auth/crypto";
 import { getServerEnv } from "@/lib/env";
+import { enforceRateLimit, getClientIp } from "@/lib/http/rate-limit";
 import { apiErrorResponse, parseJsonBody } from "@/lib/http/responses";
 
 export async function POST(request: Request) {
   try {
+    enforceRateLimit(`auth:accept_invite:${getClientIp(request)}`, 10, 60_000);
     const admin = createSupabaseAdminClient();
     if (!admin) {
       return NextResponse.json(

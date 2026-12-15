@@ -238,6 +238,7 @@ export const updateAIPermissionSchema = z.object({
     "send_whatsapp",
     "generate_report",
     "request_approval",
+    "search_knowledge",
   ]),
   allowed: z.boolean(),
   requiresOwnerApproval: z.boolean(),

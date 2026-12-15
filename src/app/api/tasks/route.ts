@@ -5,6 +5,8 @@ import {
   taskStatusSchema,
   uuidSchema,
 } from "@/lib/domain/schemas";
+import { paginateRows, parsePaginationParams } from "@/lib/http/pagination";
+import { enforceRateLimit } from "@/lib/http/rate-limit";
 import { apiErrorResponse } from "@/lib/http/responses";
 import { createTask, listTasks } from "@/lib/services/tasks";
 
@@ -25,8 +27,13 @@ export async function GET(request: Request) {
       overdueOnly: searchParams.get("overdue") === "true",
       search: searchParams.get("search") ?? undefined,
     });
+    const { page, pageSize } = parsePaginationParams(searchParams, 50);
+    const paged = paginateRows(tasks, page, pageSize);
 
-    return NextResponse.json({ tasks });
+    return NextResponse.json({
+      tasks: paged.items,
+      pagination: paged.pagination,
+    });
   } catch (error) {
     return apiErrorResponse(error);
   }
@@ -35,6 +42,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { actor, adminDb } = await getProtectedRouteContext("tasks:assign");
+    enforceRateLimit(`tasks:create:${actor.userId}`, 40, 60_000);
     const body: unknown = await request.json();
     const result = await createTask(adminDb, actor, body, "web");
     return NextResponse.json(result, {

@@ -18,17 +18,31 @@ export async function recordActionLog(
   db: SupabaseClient,
   entry: ActionLogInput
 ): Promise<void> {
-  await db.from("action_logs").insert({
-    organization_id: entry.organizationId,
-    actor_user_id: entry.actorUserId ?? null,
-    actor_channel: entry.actorChannel,
-    action_name: entry.actionName,
-    entity_type: entry.entityType ?? null,
-    entity_id: entry.entityId ?? null,
-    status: entry.status,
-    input_summary: entry.inputSummary ?? {},
-    output_summary: entry.outputSummary ?? {},
-    error_message: entry.errorMessage ?? null,
-    idempotency_key: entry.idempotencyKey ?? null,
-  });
+  try {
+    const { error } = await db.from("action_logs").insert({
+      organization_id: entry.organizationId,
+      actor_user_id: entry.actorUserId ?? null,
+      actor_channel: entry.actorChannel,
+      action_name: entry.actionName,
+      entity_type: entry.entityType ?? null,
+      entity_id: entry.entityId ?? null,
+      status: entry.status,
+      input_summary: entry.inputSummary ?? {},
+      output_summary: entry.outputSummary ?? {},
+      error_message: entry.errorMessage ?? null,
+      idempotency_key: entry.idempotencyKey ?? null,
+    });
+
+    if (error) {
+      console.error(
+        `[ASpread Audit] Failed to insert action_log (${entry.actionName}): ${error.message}`
+      );
+    }
+  } catch (err) {
+    console.error(
+      `[ASpread Audit] Exception writing action_log (${entry.actionName}): ${
+        err instanceof Error ? err.message : "unknown error"
+      }`
+    );
+  }
 }

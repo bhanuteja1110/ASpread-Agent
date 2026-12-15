@@ -14,12 +14,12 @@ export async function GET() {
           .from("organizations")
           .select("*")
           .eq("id", actor.organizationId)
-          .single(),
+          .maybeSingle(),
         db
           .from("business_settings")
           .select("*")
           .eq("organization_id", actor.organizationId)
-          .single(),
+          .maybeSingle(),
         db
           .from("ai_permissions")
           .select("*")

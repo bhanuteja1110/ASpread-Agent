@@ -103,8 +103,20 @@ export async function processMetaWebhookPayload(
           .eq("is_verified", true)
           .maybeSingle();
 
+        let fallbackOrgId: string | null =
+          (contact?.organization_id as string | undefined) ?? null;
+        if (!fallbackOrgId && value.metadata?.phone_number_id) {
+          const { data: matchedSettings } = await db
+            .from("business_settings")
+            .select("organization_id")
+            .eq("whatsapp_phone_number_id", value.metadata.phone_number_id)
+            .maybeSingle();
+          fallbackOrgId =
+            (matchedSettings?.organization_id as string | undefined) ?? null;
+        }
+
         await db.from("idempotency_keys").insert({
-          organization_id: contact?.organization_id ?? null,
+          organization_id: fallbackOrgId,
           scope: "whatsapp_webhook",
           idempotency_key: msg.id,
           response_snapshot: { from: phoneE164, type: msg.type ?? "unknown" },
@@ -112,13 +124,13 @@ export async function processMetaWebhookPayload(
 
         if (!contact || !contact.user_id) {
           rejectedUnverified += 1;
-          if (contact?.organization_id) {
+          if (fallbackOrgId) {
             await recordActionLog(db, {
-              organizationId: contact.organization_id as string,
+              organizationId: fallbackOrgId,
               actorChannel: "whatsapp",
               actionName: "whatsapp.inbound_rejected",
               status: "denied",
-              inputSummary: { phoneE164 },
+              inputSummary: { phoneE164, messageType: msg.type ?? "unknown" },
               errorMessage: "Unverified or unlinked WhatsApp sender",
             });
           }

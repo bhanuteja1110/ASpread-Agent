@@ -96,6 +96,10 @@ export const aiToolSchemas = {
     payload: z.record(z.string(), z.unknown()).optional(),
     idempotencyKey: z.string().trim().max(120).optional(),
   }),
+  search_knowledge: z.object({
+    query: z.string().trim().min(2).max(300),
+    maxResults: z.number().int().min(1).max(8).default(4),
+  }),
 } as const;
 
 export interface AIToolSpec {
@@ -334,6 +338,19 @@ export const AI_TOOL_SPECS: readonly AIToolSpec[] = [
         description: { type: "string" },
       },
       required: ["actionType", "title", "description"],
+    },
+  },
+  {
+    name: "search_knowledge",
+    description:
+      "Search ASpread's official internal knowledge documents (services, packages, pricing policy, FAQs, brand identity, operating policies, and case-study rules) before answering studio-specific questions.",
+    jsonSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string" },
+        maxResults: { type: "integer", minimum: 1, maximum: 8 },
+      },
+      required: ["query"],
     },
   },
 ];

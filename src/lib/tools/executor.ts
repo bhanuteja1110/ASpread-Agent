@@ -22,6 +22,7 @@ import {
 import { scheduleReminder } from "@/lib/services/reminders";
 import { generateOperationalReport } from "@/lib/services/reports";
 import { createTask, listTasks, updateTask } from "@/lib/services/tasks";
+import { searchKnowledge } from "@/lib/knowledge/retriever";
 import { aiToolSchemas } from "@/lib/tools/schemas";
 import { sendWhatsAppMessage } from "@/lib/whatsapp/client";
 
@@ -769,6 +770,50 @@ export async function executeAITool(
           approvalId: created.id,
           message: `Owner approval required for ${parsed.actionType.replace(/_/g, " ")}. Submitted "${parsed.title}" for owner decision.`,
           data: created,
+        };
+      }
+
+      case "search_knowledge": {
+        const parsed = args as ReturnType<
+          typeof aiToolSchemas.search_knowledge.parse
+        >;
+        const chunks = searchKnowledge(parsed.query, parsed.maxResults);
+
+        await recordActionLog(db, {
+          organizationId: actor.organizationId,
+          actorUserId: actor.userId,
+          actorChannel: channel,
+          actionName: "knowledge.search",
+          entityType: "knowledge",
+          status: "success",
+          inputSummary: { query: parsed.query, maxResults: parsed.maxResults },
+          outputSummary: {
+            hits: chunks.length,
+            documents: Array.from(new Set(chunks.map((c) => c.documentId))),
+          },
+        });
+
+        if (chunks.length === 0) {
+          return {
+            toolName,
+            ok: true,
+            status: "success",
+            message:
+              "No matching internal ASpread knowledge documents found for this query. Do not invent facts; state clearly that the information is not published in the internal knowledge base.",
+            data: [],
+          };
+        }
+
+        return {
+          toolName,
+          ok: true,
+          status: "success",
+          message: chunks
+            .map(
+              (c) => `[Source: ${c.documentId} — ${c.sectionTitle}]\n${c.content}`
+            )
+            .join("\n\n"),
+          data: chunks,
         };
       }
     }

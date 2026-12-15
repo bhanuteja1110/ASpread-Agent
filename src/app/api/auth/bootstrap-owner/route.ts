@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import { bootstrapOwnerSchema } from "@/lib/domain/schemas";
 import { SAI_WORKFLOWS } from "@/lib/domain/workflows";
 import { DEFAULT_AI_TOOL_MATRIX } from "@/lib/auth/permissions";
+import { enforceRateLimit, getClientIp } from "@/lib/http/rate-limit";
 import { apiErrorResponse, parseJsonBody } from "@/lib/http/responses";
 import { getServerEnv } from "@/lib/env";
 import type { AIToolName, MemberRole } from "@/lib/domain/types";
@@ -17,6 +18,7 @@ function slugify(input: string): string {
 
 export async function POST(request: Request) {
   try {
+    enforceRateLimit(`auth:bootstrap:${getClientIp(request)}`, 10, 60_000);
     const admin = createSupabaseAdminClient();
     if (!admin) {
       return NextResponse.json(

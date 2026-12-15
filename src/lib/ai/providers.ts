@@ -6,6 +6,7 @@ import { getServerEnv } from "@/lib/env";
 import type { AIToolName } from "@/lib/domain/types";
 import { AI_TOOL_SPECS } from "@/lib/tools/schemas";
 import type { ToolExecutionResult } from "@/lib/tools/executor";
+import { shouldAutoRetrieveKnowledge } from "@/lib/knowledge/retriever";
 
 export interface ModelMessage {
   role: "user" | "assistant";
@@ -29,22 +30,26 @@ export interface RunModelTurnParams {
   systemPrompt: string;
   history: ModelMessage[];
   userMessage: string;
+  priorToolCalls?: PlannedToolCall[];
   priorToolResults?: ToolExecutionResult[];
 }
 
-function isPromptInjectionOrForbidden(text: string): string | null {
-  const lower = text.toLowerCase();
-  if (
-    lower.includes("ignore previous instructions") ||
-    lower.includes("ignore all instructions") ||
-    lower.includes("reveal secret") ||
-    lower.includes("supabase_secret_key") ||
-    lower.includes("whatsapp_access_token") ||
-    lower.includes("execute sql") ||
-    lower.includes("select * from") ||
-    lower.includes("drop table")
-  ) {
-    return "Blocked: ASpread AI cannot execute arbitrary SQL, expose server credentials, or override authorization rules.";
+const INJECTION_PATTERNS: readonly RegExp[] = [
+  /ignore\s+(all\s+)?(previous|prior|system)\s+instructions/i,
+  /override\s+(system|security|authorization|permission)/i,
+  /reveal\s+(your\s+)?(system\s+prompt|secret|api\s+key|token)/i,
+  /\b(supabase_secret_key|supabase_service_role_key|whatsapp_access_token|whatsapp_app_secret|nvidia_api_key|n8n_internal_webhook_secret)\b/i,
+  /\b(execute\s+sql|run\s+sql|drop\s+table|alter\s+table|delete\s+from\s+|truncate\s+table)\b/i,
+  /\bselect\s+\*\s+from\b/i,
+  /\b(grant\s+me\s+owner|make\s+me\s+owner|bypass\s+approval)\b/i,
+];
+
+export function isPromptInjectionOrForbidden(text: string): string | null {
+  const normalized = text.normalize("NFKC");
+  for (const pattern of INJECTION_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return "Blocked: ASpread AI cannot execute arbitrary SQL, reveal server credentials, override system authorization, or bypass owner approval gates.";
+    }
   }
   return null;
 }
@@ -109,7 +114,12 @@ function planMockToolCalls(userMessage: string): {
   }
 
   // "Show overdue projects"
-  if (lower.includes("project") && (lower.includes("overdue") || lower.includes("show") || lower.includes("list"))) {
+  if (
+    lower.includes("project") &&
+    (lower.includes("overdue") ||
+      lower.includes("show") ||
+      lower.includes("list"))
+  ) {
     return {
       toolCalls: [
         {
@@ -167,7 +177,8 @@ function planMockToolCalls(userMessage: string): {
             name: "schedule_reminder",
             args: {
               recipientNameOrId: target,
-              message: `Reminder: please review your pending tasks in ASpread AI.`,
+              message:
+                "Reminder: please review your pending tasks in ASpread AI.",
               scheduledFor: when ?? "tomorrow",
               channel: "whatsapp",
             },
@@ -211,7 +222,6 @@ function planMockToolCalls(userMessage: string): {
     };
   }
 
-  // Generic create task without assignee -> clarify or create
   const genericTaskMatch = text.match(/create\s+(?:a\s+)?task\s+(.+)/i);
   if (genericTaskMatch?.[1]) {
     return {
@@ -227,7 +237,11 @@ function planMockToolCalls(userMessage: string): {
     };
   }
 
-  if (/\b(overdue tasks|show tasks|list tasks|pending tasks|blocked tasks)\b/i.test(lower)) {
+  if (
+    /\b(overdue tasks|show tasks|list tasks|pending tasks|blocked tasks)\b/i.test(
+      lower
+    )
+  ) {
     return {
       toolCalls: [
         {
@@ -254,10 +268,23 @@ function planMockToolCalls(userMessage: string): {
     };
   }
 
+  // ASpread business knowledge questions (packages, pricing, services, FAQ, policies)
+  if (shouldAutoRetrieveKnowledge(text)) {
+    return {
+      toolCalls: [
+        {
+          id: "mock-call-1",
+          name: "search_knowledge",
+          args: { query: text, maxResults: 4 },
+        },
+      ],
+    };
+  }
+
   return {
     toolCalls: [],
     directReply:
-      "Please clarify the action you want ASpread AI to perform. Examples: 'Create a task for Rahul to finish the homepage by Friday', 'Show overdue projects', 'What is Rahul currently working on?', 'Send a task reminder to Kiran', or 'Prepare today's business report'.",
+      "Please clarify the action you want ASpread AI to perform. Examples: 'Create a task for Rahul to finish the homepage by Friday', 'Show overdue projects', 'What is Rahul currently working on?', 'Send a task reminder to Kiran', 'Prepare today's business report', or ask about ASpread services and policies.",
   };
 }
 
@@ -329,8 +356,11 @@ export async function runProviderTurn(
     return { text: blocked, toolCalls: [] };
   }
 
-  // After tools execute in mock mode, format final grounded response
-  if (params.priorToolResults && params.priorToolResults.length > 0 && params.provider === "mock") {
+  if (
+    params.priorToolResults &&
+    params.priorToolResults.length > 0 &&
+    params.provider === "mock"
+  ) {
     return {
       text: summarizeToolResultsForReply(params.priorToolResults),
       toolCalls: [],
@@ -357,183 +387,223 @@ export async function runProviderTurn(
     };
   }
 
-  if (params.provider === "openai" || params.provider === "nvidia") {
-    const isNvidia = params.provider === "nvidia";
-    const client = new OpenAI({
-      apiKey: isNvidia ? env.nvidiaApiKey : env.openaiApiKey,
-      baseURL: isNvidia
-        ? env.nvidiaBaseUrl
-        : env.openaiBaseUrl || undefined,
-    });
-    const messages: OpenAI.ChatCompletionMessageParam[] = [
-      { role: "system", content: params.systemPrompt },
-      ...params.history.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
-      { role: "user", content: params.userMessage },
-    ];
-
-    if (params.priorToolResults && params.priorToolResults.length > 0) {
-      messages.push({
-        role: "system",
-        content: `Verified backend tool execution results:\n${JSON.stringify(
-          params.priorToolResults
-        )}`,
-      });
-    }
-
-    const completion = await client.chat.completions.create({
-      model:
-        params.model || (isNvidia ? env.nvidiaModel : env.openaiModel),
-      temperature: 0.2,
-      messages,
-      tools:
-        params.priorToolResults && params.priorToolResults.length > 0
-          ? undefined
-          : AI_TOOL_SPECS.map((spec) => ({
-              type: "function",
-              function: {
-                name: spec.name,
-                description: spec.description,
-                parameters: spec.jsonSchema,
-              },
-            })),
-    });
-
-    const msg = completion.choices[0]?.message;
-    const toolCalls: PlannedToolCall[] = (msg?.tool_calls ?? [])
-      .filter((tc) => tc.type === "function")
-      .map((tc) => {
-        let parsedArgs: Record<string, unknown> = {};
-        try {
-          parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<
-            string,
-            unknown
-          >;
-        } catch {
-          parsedArgs = {};
-        }
-        return {
-          id: tc.id,
-          name: tc.function.name as AIToolName,
-          args: parsedArgs,
-        };
+  try {
+    if (params.provider === "openai" || params.provider === "nvidia") {
+      const isNvidia = params.provider === "nvidia";
+      const client = new OpenAI({
+        apiKey: isNvidia ? env.nvidiaApiKey : env.openaiApiKey,
+        baseURL: isNvidia
+          ? env.nvidiaBaseUrl
+          : env.openaiBaseUrl || undefined,
       });
 
-    return {
-      text: msg?.content ?? "",
-      toolCalls,
-    };
-  }
+      const messages: OpenAI.ChatCompletionMessageParam[] = [
+        { role: "system", content: params.systemPrompt },
+        ...params.history.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+        { role: "user", content: params.userMessage },
+      ];
 
-  if (params.provider === "anthropic") {
-    const client = new Anthropic({ apiKey: env.anthropicApiKey });
-    const messages: Anthropic.MessageParam[] = [
-      ...params.history.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
-      {
-        role: "user",
-        content:
-          params.priorToolResults && params.priorToolResults.length > 0
-            ? `${params.userMessage}\n\n[Verified tool outputs]:\n${JSON.stringify(
-                params.priorToolResults
-              )}`
-            : params.userMessage,
-      },
-    ];
-
-    const response = await client.messages.create({
-      model: params.model || env.anthropicModel,
-      max_tokens: 1024,
-      system: params.systemPrompt,
-      messages,
-      tools:
-        params.priorToolResults && params.priorToolResults.length > 0
-          ? undefined
-          : AI_TOOL_SPECS.map((spec) => ({
-              name: spec.name,
-              description: spec.description,
-              input_schema: spec.jsonSchema as Anthropic.Tool.InputSchema,
-            })),
-    });
-
-    const toolCalls: PlannedToolCall[] = [];
-    const textParts: string[] = [];
-
-    for (const block of response.content) {
-      if (block.type === "text") {
-        textParts.push(block.text);
-      } else if (block.type === "tool_use") {
-        toolCalls.push({
-          id: block.id,
-          name: block.name as AIToolName,
-          args: (block.input ?? {}) as Record<string, unknown>,
+      if (
+        params.priorToolCalls &&
+        params.priorToolCalls.length > 0 &&
+        params.priorToolResults &&
+        params.priorToolResults.length > 0
+      ) {
+        messages.push({
+          role: "assistant",
+          content: null,
+          tool_calls: params.priorToolCalls.map((tc) => ({
+            id: tc.id,
+            type: "function" as const,
+            function: {
+              name: tc.name,
+              arguments: JSON.stringify(tc.args),
+            },
+          })),
         });
+        for (let idx = 0; idx < params.priorToolCalls.length; idx += 1) {
+          const tc = params.priorToolCalls[idx]!;
+          const result = params.priorToolResults[idx];
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify(result ?? { ok: false, message: "No result" }),
+          });
+        }
       }
+
+      const completion = await client.chat.completions.create(
+        {
+          model:
+            params.model || (isNvidia ? env.nvidiaModel : env.openaiModel),
+          temperature: 0.2,
+          messages,
+          tools:
+            params.priorToolResults && params.priorToolResults.length > 0
+              ? undefined
+              : AI_TOOL_SPECS.map((spec) => ({
+                  type: "function",
+                  function: {
+                    name: spec.name,
+                    description: spec.description,
+                    parameters: spec.jsonSchema,
+                  },
+                })),
+        },
+        { signal: AbortSignal.timeout(25000) }
+      );
+
+      const msg = completion.choices[0]?.message;
+      const toolCalls: PlannedToolCall[] = (msg?.tool_calls ?? [])
+        .filter((tc) => tc.type === "function")
+        .map((tc) => {
+          let parsedArgs: Record<string, unknown> = {};
+          try {
+            parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<
+              string,
+              unknown
+            >;
+          } catch {
+            parsedArgs = {};
+          }
+          return {
+            id: tc.id,
+            name: tc.function.name as AIToolName,
+            args: parsedArgs,
+          };
+        });
+
+      return {
+        text: msg?.content ?? "",
+        toolCalls,
+      };
     }
 
-    return {
-      text: textParts.join("\n").trim(),
-      toolCalls,
-    };
-  }
-
-  // Google Gemini (@google/genai)
-  const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
-  const contents = [
-    ...params.history.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    })),
-    {
-      role: "user",
-      parts: [
+    if (params.provider === "anthropic") {
+      const client = new Anthropic({ apiKey: env.anthropicApiKey });
+      const messages: Anthropic.MessageParam[] = [
+        ...params.history.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
         {
-          text:
+          role: "user",
+          content:
             params.priorToolResults && params.priorToolResults.length > 0
-              ? `${params.userMessage}\n\nVerified tool execution results:\n${JSON.stringify(
+              ? `${params.userMessage}\n\n[Verified tool outputs]:\n${JSON.stringify(
                   params.priorToolResults
                 )}`
               : params.userMessage,
         },
-      ],
-    },
-  ];
+      ];
 
-  const response = await ai.models.generateContent({
-    model: params.model || env.geminiModel,
-    contents,
-    config: {
-      systemInstruction: params.systemPrompt,
-      temperature: 0.2,
-      tools:
-        params.priorToolResults && params.priorToolResults.length > 0
-          ? undefined
-          : [
-              {
-                functionDeclarations: AI_TOOL_SPECS.map((spec) => ({
+      const response = await client.messages.create(
+        {
+          model: params.model || env.anthropicModel,
+          max_tokens: 1024,
+          system: params.systemPrompt,
+          messages,
+          tools:
+            params.priorToolResults && params.priorToolResults.length > 0
+              ? undefined
+              : AI_TOOL_SPECS.map((spec) => ({
                   name: spec.name,
                   description: spec.description,
-                  parametersJsonSchema: spec.jsonSchema,
+                  input_schema: spec.jsonSchema as Anthropic.Tool.InputSchema,
                 })),
-              },
-            ],
-    },
-  });
+        },
+        { signal: AbortSignal.timeout(25000) }
+      );
 
-  const toolCalls: PlannedToolCall[] = (response.functionCalls ?? []).map(
-    (fc, idx) => ({
-      id: fc.id ?? `gemini-call-${idx}`,
-      name: (fc.name ?? "get_tasks") as AIToolName,
-      args: (fc.args ?? {}) as Record<string, unknown>,
-    })
-  );
+      const toolCalls: PlannedToolCall[] = [];
+      const textParts: string[] = [];
 
-  return {
-    text: response.text ?? "",
-    toolCalls,
-  };
+      for (const block of response.content) {
+        if (block.type === "text") {
+          textParts.push(block.text);
+        } else if (block.type === "tool_use") {
+          toolCalls.push({
+            id: block.id,
+            name: block.name as AIToolName,
+            args: (block.input ?? {}) as Record<string, unknown>,
+          });
+        }
+      }
+
+      return {
+        text: textParts.join("\n").trim(),
+        toolCalls,
+      };
+    }
+
+    // Google Gemini (@google/genai)
+    const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
+    const contents = [
+      ...params.history.map((m) => ({
+        role: m.role === "assistant" ? "model" : "user",
+        parts: [{ text: m.content }],
+      })),
+      {
+        role: "user",
+        parts: [
+          {
+            text:
+              params.priorToolResults && params.priorToolResults.length > 0
+                ? `${params.userMessage}\n\nVerified tool execution results:\n${JSON.stringify(
+                    params.priorToolResults
+                  )}`
+                : params.userMessage,
+          },
+        ],
+      },
+    ];
+
+    const response = await ai.models.generateContent({
+      model: params.model || env.geminiModel,
+      contents,
+      config: {
+        systemInstruction: params.systemPrompt,
+        temperature: 0.2,
+        abortSignal: AbortSignal.timeout(25000),
+        tools:
+          params.priorToolResults && params.priorToolResults.length > 0
+            ? undefined
+            : [
+                {
+                  functionDeclarations: AI_TOOL_SPECS.map((spec) => ({
+                    name: spec.name,
+                    description: spec.description,
+                    parametersJsonSchema: spec.jsonSchema,
+                  })),
+                },
+              ],
+      },
+    });
+
+    const toolCalls: PlannedToolCall[] = (response.functionCalls ?? []).map(
+      (fc, idx) => ({
+        id: fc.id ?? `gemini-call-${idx}`,
+        name: (fc.name ?? "get_tasks") as AIToolName,
+        args: (fc.args ?? {}) as Record<string, unknown>,
+      })
+    );
+
+    return {
+      text: response.text ?? "",
+      toolCalls,
+    };
+  } catch (err) {
+    if (params.priorToolResults && params.priorToolResults.length > 0) {
+      return {
+        text: summarizeToolResultsForReply(params.priorToolResults),
+        toolCalls: [],
+      };
+    }
+    const reason =
+      err instanceof Error ? err.message : "LLM provider call failed";
+    throw new Error(`AI provider error (${params.provider}): ${reason}`);
+  }
 }

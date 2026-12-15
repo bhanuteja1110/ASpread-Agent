@@ -5,6 +5,7 @@ import {
   CheckCircle,
   Clock,
   FolderSimple,
+  Lightning,
   ListChecks,
   ShieldWarning,
   UsersThree,
@@ -37,7 +38,7 @@ export default async function OverviewPage() {
   }
 
   const snapshot = await getOverviewSnapshot(db, actor);
-  const { metrics } = snapshot;
+  const { metrics, automationHealth } = snapshot;
 
   return (
     <div className="space-y-6">
@@ -48,8 +49,8 @@ export default async function OverviewPage() {
             <Badge tone="blue">Asia/Kolkata IST</Badge>
           </div>
           <p className="body-6 text-neutral-400">
-            Live project health, task workload, owner approvals, and recent
-            operations for {actor.organizationName}.
+            Live project health, task workload, automation status, owner
+            approvals, and recent operations for {actor.organizationName}.
           </p>
         </div>
 
@@ -70,7 +71,10 @@ export default async function OverviewPage() {
       </div>
 
       {/* KPI Metrics Row */}
-      <section aria-label="Operational Metrics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <section
+        aria-label="Operational Metrics"
+        className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5"
+      >
         <MetricCard
           label="Active Projects"
           value={metrics.activeProjects}
@@ -223,18 +227,21 @@ export default async function OverviewPage() {
           ) : (
             <div className="space-y-2">
               {snapshot.overdueProjectList.map((proj) => (
-                <SurfaceTile
+                <Link
                   key={proj.id}
-                  className="flex items-center justify-between gap-3 border-red-900/60"
+                  href={`/projects/${proj.id}`}
+                  className="block"
                 >
-                  <div className="min-w-0">
-                    <p className="body-4 truncate text-white">{proj.name}</p>
-                    <p className="caption-5 text-neutral-400">
-                      Project deadline {formatISTDate(proj.deadline_at)}
-                    </p>
-                  </div>
-                  <Badge tone="red">Overdue Project</Badge>
-                </SurfaceTile>
+                  <SurfaceTile className="flex items-center justify-between gap-3 border-red-900/60 hover:border-red-500/60 transition-colors duration-300">
+                    <div className="min-w-0">
+                      <p className="body-4 truncate text-white">{proj.name}</p>
+                      <p className="caption-5 text-neutral-400">
+                        Project deadline {formatISTDate(proj.deadline_at)}
+                      </p>
+                    </div>
+                    <Badge tone="red">Overdue Project</Badge>
+                  </SurfaceTile>
+                </Link>
               ))}
               {snapshot.urgentTaskList.map((task) => (
                 <Link
@@ -268,58 +275,140 @@ export default async function OverviewPage() {
         </Card>
       </div>
 
-      {/* Recent Activity */}
-      <Card className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="title-3 text-white">Recent Activity</h2>
-          <Link
-            href="/activity"
-            className="caption-4 text-blue-400 hover:underline"
-          >
-            Full audit log
-          </Link>
-        </div>
-
-        {snapshot.recentActivity.length === 0 ? (
-          <EmptyState
-            icon={<Clock size={20} />}
-            title="No recorded actions yet"
-            description="Every task update, AI tool execution, WhatsApp dispatch, and automation event will appear here in IST."
-          />
-        ) : (
-          <div className="space-y-2">
-            {snapshot.recentActivity.map((log) => (
-              <SurfaceTile
-                key={log.id}
-                className="flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs text-white">
-                      {log.action_name}
-                    </span>
-                    <Badge tone="neutral">{formatLabel(log.actor_channel)}</Badge>
-                  </div>
-                  <p className="caption-5 text-neutral-400">
-                    {formatISTDateTime(log.created_at)}
-                  </p>
-                </div>
-                <Badge
-                  tone={
-                    log.status === "success"
-                      ? "green"
-                      : log.status === "pending_approval"
-                        ? "amber"
-                        : "red"
-                  }
-                >
-                  {formatLabel(log.status)}
-                </Badge>
-              </SurfaceTile>
-            ))}
+      {/* Automation Health & Recent Activity */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Lightning size={18} className="text-blue-400" />
+              <h2 className="title-3 text-white">Automation Health</h2>
+            </div>
+            <Link
+              href="/automations"
+              className="caption-4 text-blue-400 hover:underline"
+            >
+              Manage workflows
+            </Link>
           </div>
-        )}
-      </Card>
+
+          <div className="grid grid-cols-3 gap-2">
+            <SurfaceTile>
+              <p className="caption-5 text-neutral-400">Active Workflows</p>
+              <p className="title-2 font-mono text-white">
+                {automationHealth.enabledWorkflows}/{automationHealth.totalWorkflows}
+              </p>
+            </SurfaceTile>
+            <SurfaceTile>
+              <p className="caption-5 text-neutral-400">Recent Failures</p>
+              <p
+                className={`title-2 font-mono ${
+                  automationHealth.recentFailures > 0
+                    ? "text-red-400"
+                    : "text-emerald-400"
+                }`}
+              >
+                {automationHealth.recentFailures}
+              </p>
+            </SurfaceTile>
+            <SurfaceTile>
+              <p className="caption-5 text-neutral-400">Last Execution</p>
+              <p className="caption-4 text-white truncate">
+                {automationHealth.lastRunAt
+                  ? formatISTDateTime(automationHealth.lastRunAt)
+                  : "No runs yet"}
+              </p>
+            </SurfaceTile>
+          </div>
+
+          {automationHealth.configs.length === 0 ? (
+            <p className="body-6 text-neutral-400">
+              No automation configs found for this workspace yet.
+            </p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {automationHealth.configs.slice(0, 6).map((cfg) => (
+                <SurfaceTile
+                  key={cfg.id}
+                  className="flex items-center justify-between gap-2 py-2"
+                >
+                  <span className="font-mono text-xs truncate text-neutral-200">
+                    {cfg.workflow_code.slice(0, 14)}
+                  </span>
+                  <Badge
+                    tone={
+                      cfg.last_status === "failed"
+                        ? "red"
+                        : cfg.is_enabled
+                          ? "green"
+                          : "amber"
+                    }
+                  >
+                    {cfg.last_status === "failed"
+                      ? "Failed"
+                      : cfg.is_enabled
+                        ? "Enabled"
+                        : "Paused"}
+                  </Badge>
+                </SurfaceTile>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="title-3 text-white">Recent Activity</h2>
+            <Link
+              href="/activity"
+              className="caption-4 text-blue-400 hover:underline"
+            >
+              Full audit log
+            </Link>
+          </div>
+
+          {snapshot.recentActivity.length === 0 ? (
+            <EmptyState
+              icon={<Clock size={20} />}
+              title="No recorded actions yet"
+              description="Every task update, AI tool execution, WhatsApp dispatch, and automation event will appear here in IST."
+            />
+          ) : (
+            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+              {snapshot.recentActivity.map((log) => (
+                <SurfaceTile
+                  key={log.id}
+                  className="flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs text-white">
+                        {log.action_name}
+                      </span>
+                      <Badge tone="neutral">
+                        {formatLabel(log.actor_channel)}
+                      </Badge>
+                    </div>
+                    <p className="caption-5 text-neutral-400">
+                      {formatISTDateTime(log.created_at)}
+                    </p>
+                  </div>
+                  <Badge
+                    tone={
+                      log.status === "success"
+                        ? "green"
+                        : log.status === "pending_approval"
+                          ? "amber"
+                          : "red"
+                    }
+                  >
+                    {formatLabel(log.status)}
+                  </Badge>
+                </SurfaceTile>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }
@@ -338,13 +427,7 @@ function MetricCard({
   tone?: "neutral" | "red";
 }) {
   return (
-    <Card
-      className={
-        tone === "red"
-          ? "space-y-2 border-red-900/60"
-          : "space-y-2"
-      }
-    >
+    <Card className={tone === "red" ? "space-y-2 border-red-900/60" : "space-y-2"}>
       <div className="flex items-center justify-between gap-2">
         <span className="caption-4 text-neutral-400">{label}</span>
         {icon}

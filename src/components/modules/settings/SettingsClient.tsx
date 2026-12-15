@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowClockwise,
   GearSix,
   Key,
   ShieldCheck,
@@ -16,7 +17,10 @@ import type {
   MemberRole,
   Organization,
 } from "@/lib/domain/types";
-import type { IntegrationHealthSnapshot } from "@/lib/env";
+import type {
+  ConfigHealthState,
+  IntegrationHealthReport,
+} from "@/lib/integrations/health";
 import {
   Badge,
   Button,
@@ -29,11 +33,28 @@ import {
 
 const ROLES: MemberRole[] = ["admin", "manager", "member"];
 
+const DEFAULT_MODEL_BY_PROVIDER: Record<
+  BusinessSettings["ai_provider"],
+  string
+> = {
+  mock: "deterministic-mock-v1",
+  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
+  openai: "gpt-4o-mini",
+  anthropic: "claude-3-7-sonnet-latest",
+  gemini: "gemini-2.5-flash",
+};
+
+function healthBadgeTone(state: ConfigHealthState) {
+  if (state === "HEALTHY" || state === "CONFIGURED") return "green";
+  if (state === "DEGRADED" || state === "UNVERIFIED") return "amber";
+  return "red";
+}
+
 export function SettingsClient({
   organization,
   initialSettings,
   initialPermissions,
-  health,
+  initialHealthReport,
   canEditSettings,
   isOwner,
   appUrl,
@@ -41,7 +62,7 @@ export function SettingsClient({
   organization: Organization;
   initialSettings: BusinessSettings;
   initialPermissions: AIPermission[];
-  health: IntegrationHealthSnapshot;
+  initialHealthReport: IntegrationHealthReport;
   canEditSettings: boolean;
   isOwner: boolean;
   appUrl: string;
@@ -63,10 +84,40 @@ export function SettingsClient({
     initialSettings.daily_report_time_ist
   );
   const [permissions, setPermissions] = useState(initialPermissions);
+  const [healthReport, setHealthReport] =
+    useState<IntegrationHealthReport>(initialHealthReport);
+  const [probing, setProbing] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  function handleProviderChange(nextProvider: BusinessSettings["ai_provider"]) {
+    setAiProvider(nextProvider);
+    setAiModel(DEFAULT_MODEL_BY_PROVIDER[nextProvider]);
+  }
+
+  async function runLiveCheck() {
+    setError(null);
+    setNotice(null);
+    setProbing(true);
+    try {
+      const res = await fetch("/api/integrations/health", { method: "POST" });
+      const data = (await res.json()) as IntegrationHealthReport & {
+        error?: string;
+      };
+      if (!res.ok || !data.items) {
+        setError(data.error ?? "Failed to run live integration checks.");
+        return;
+      }
+      setHealthReport(data);
+      setNotice(`Live integration health check completed (${data.overallState}).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Probe request failed.");
+    } finally {
+      setProbing(false);
+    }
+  }
 
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
@@ -151,10 +202,10 @@ export function SettingsClient({
   return (
     <div className="space-y-6">
       <div className="space-y-1">
-        <h1 className="heading-4 text-white">Settings and Security</h1>
+        <h1 className="heading-4 text-white">Settings and Integrations</h1>
         <p className="body-6 text-neutral-400">
-          Configure studio identity, LLM provider, WhatsApp Cloud API details,
-          and role level AI tool permissions.
+          Configure studio identity, AI models, live integration diagnostics,
+          WhatsApp setup, and role level AI permissions.
         </p>
       </div>
 
@@ -189,7 +240,7 @@ export function SettingsClient({
                   value={aiProvider}
                   disabled={!canEditSettings}
                   onChange={(e) =>
-                    setAiProvider(
+                    handleProviderChange(
                       e.target.value as BusinessSettings["ai_provider"]
                     )
                   }
@@ -269,61 +320,60 @@ export function SettingsClient({
         </Card>
 
         <Card className="space-y-4">
-          <div className="flex items-center gap-2">
-            <WhatsappLogo size={18} className="text-emerald-400" />
-            <h2 className="title-3 text-white">
-              Integration Status and Secrets
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <WhatsappLogo size={18} className="text-emerald-400" />
+              <h2 className="title-3 text-white">Integration Health</h2>
+              <Badge tone={healthBadgeTone(healthReport.overallState)}>
+                {healthReport.overallState}
+              </Badge>
+            </div>
+
+            {canEditSettings ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={probing}
+                onClick={() => void runLiveCheck()}
+              >
+                <ArrowClockwise size={14} />
+                {probing ? "Checking..." : "Run Live Check"}
+              </Button>
+            ) : null}
           </div>
 
           <p className="body-6 text-neutral-400">
-            API keys, Meta access tokens, and webhook secrets remain strictly
-            server side in environment variables and are never sent to the
-            browser.
+            Secrets stay strictly server side in environment variables. Live
+            checks run read only API verification without exposing keys.
           </p>
 
           <div className="space-y-2">
-            <SurfaceTile className="flex items-center justify-between gap-2">
-              <span className="caption-4 text-neutral-300">
-                WhatsApp Cloud API
-              </span>
-              <Badge tone={health.whatsappLiveConfigured ? "green" : "amber"}>
-                {health.whatsappLiveConfigured
-                  ? "Live Credentials Present"
-                  : health.whatsappMockMode
-                    ? "Dev Mock Mode Active"
-                    : "Not Configured"}
-              </Badge>
-            </SurfaceTile>
-
-            <SurfaceTile className="flex items-center justify-between gap-2">
-              <span className="caption-4 text-neutral-300">
-                Meta Webhook Signature
-              </span>
-              <Badge tone={health.whatsappLiveConfigured ? "green" : "amber"}>
-                {health.whatsappLiveConfigured
-                  ? "X-Hub-Signature-256 Active"
-                  : "Awaiting App Secret"}
-              </Badge>
-            </SurfaceTile>
-
-            <SurfaceTile className="flex items-center justify-between gap-2">
-              <span className="caption-4 text-neutral-300">LLM Server Key</span>
-              <Badge tone={health.aiProviderConfigured ? "green" : "amber"}>
-                {health.aiProviderConfigured
-                  ? `${health.aiProvider} Configured`
-                  : "Mock Fallback Active"}
-              </Badge>
-            </SurfaceTile>
-
-            <SurfaceTile className="flex items-center justify-between gap-2">
-              <span className="caption-4 text-neutral-300">
-                n8n Internal Secret
-              </span>
-              <Badge tone={health.n8nConfigured ? "green" : "amber"}>
-                {health.n8nConfigured ? "HMAC Ready" : "Unconfigured"}
-              </Badge>
-            </SurfaceTile>
+            {healthReport.items.map((item) => (
+              <SurfaceTile key={item.id} className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="body-5 text-white">{item.name}</span>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={healthBadgeTone(item.configState)}>
+                      {item.configState}
+                    </Badge>
+                    <Badge tone={healthBadgeTone(item.runtimeState)}>
+                      {item.runtimeState}
+                    </Badge>
+                  </div>
+                </div>
+                <p className="caption-5 text-neutral-300">{item.summary}</p>
+                {item.missingVars.length > 0 ? (
+                  <div className="space-y-1 pt-1">
+                    {item.missingVars.map((mv) => (
+                      <p key={mv.envVar} className="caption-5 text-amber-300">
+                        Missing <span className="font-mono">{mv.envVar}</span>:{" "}
+                        {mv.purpose}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </SurfaceTile>
+            ))}
           </div>
 
           <SurfaceTile className="space-y-1">

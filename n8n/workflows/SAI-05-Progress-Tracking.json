@@ -27,7 +27,7 @@
       "typeVersion": 2,
       "position": [500, 300],
       "parameters": {
-        "jsCode": "const crypto = require('crypto');\nconst rawBody = JSON.stringify({\n  organizationId: process.env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-05-Progress-Tracking',\n  triggerSource: 'n8n-cron'\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = process.env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = `sai05-${new Date().toISOString().slice(0, 13)}`;\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
+        "jsCode": "const crypto = require('crypto');\nconst rawBody = JSON.stringify({\n  organizationId: $env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-05-Progress-Tracking',\n  triggerSource: 'n8n-cron'\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = $env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = `sai05-${new Date().toISOString().slice(0, 13)}`;\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
       }
     },
     {
