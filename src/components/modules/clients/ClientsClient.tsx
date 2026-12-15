@@ -9,6 +9,7 @@ import {
   Plus,
 } from "@phosphor-icons/react";
 import { formatISTDate } from "@/lib/domain/dates";
+import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { formatLabel } from "@/lib/utils";
 import type { ClientLead, LeadSource, LeadStatus } from "@/lib/domain/types";
 import type { TeamOption } from "@/lib/db/team-lookup";
@@ -20,10 +21,12 @@ import {
   InlineAlert,
   Input,
   PaginationControls,
+  SegmentedTabs,
   Select,
   SurfaceTile,
   Textarea,
 } from "@/components/ui/primitives";
+import { SlideOverDrawer, useToast } from "@/components/ui/overlays";
 
 const LEAD_STATUSES: LeadStatus[] = [
   "new",
@@ -59,13 +62,16 @@ export function ClientsClient({
   canEdit: boolean;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
   const [leads, setLeads] = useState(initialLeads);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 160);
   const [statusFilter, setStatusFilter] = useState("all");
   const [page, setPage] = useState(1);
   const pageSize = 10;
 
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedLead, setSelectedLead] = useState<ClientLead | null>(null);
   const [companyName, setCompanyName] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
@@ -83,8 +89,17 @@ export function ClientsClient({
     [team]
   );
 
+  const countsByStatus = useMemo(() => {
+    const counts: Record<string, number> = { all: leads.length };
+    for (const s of LEAD_STATUSES) counts[s] = 0;
+    for (const l of leads) {
+      counts[l.status] = (counts[l.status] ?? 0) + 1;
+    }
+    return counts;
+  }, [leads]);
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return leads.filter((lead) => {
       if (statusFilter !== "all" && lead.status !== statusFilter) return false;
       if (q) {
@@ -96,7 +111,7 @@ export function ClientsClient({
       }
       return true;
     });
-  }, [leads, search, statusFilter]);
+  }, [leads, debouncedSearch, statusFilter]);
 
   async function handleCreateLead(event: FormEvent) {
     event.preventDefault();
@@ -132,6 +147,11 @@ export function ClientsClient({
       setNextFollowUpAt("");
       setShowCreate(false);
       setNotice(`Added lead for ${data.lead.company_name}.`);
+      notify({
+        tone: "success",
+        title: "Lead recorded",
+        description: data.lead.company_name,
+      });
       router.refresh();
     } finally {
       setSubmitting(false);
@@ -140,6 +160,10 @@ export function ClientsClient({
 
   async function handleStatusChange(leadId: string, status: LeadStatus) {
     setError(null);
+    const snapshot = leads;
+    setLeads((prev) =>
+      prev.map((l) => (l.id === leadId ? { ...l, status } : l))
+    );
     const res = await fetch(`/api/clients/${leadId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -147,10 +171,14 @@ export function ClientsClient({
     });
     const data = (await res.json()) as { lead?: ClientLead; error?: string };
     if (!res.ok || !data.lead) {
+      setLeads(snapshot);
       setError(data.error ?? "Failed to update lead.");
+      notify({ tone: "error", title: "Lead update failed", description: data.error });
       return;
     }
     setLeads((prev) => prev.map((l) => (l.id === leadId ? data.lead! : l)));
+    if (selectedLead?.id === leadId) setSelectedLead(data.lead);
+    notify({ tone: "success", title: `Lead updated to ${formatLabel(status)}` });
     router.refresh();
   }
 
@@ -168,17 +196,31 @@ export function ClientsClient({
         status: "active",
       }),
     });
-    const data = (await res.json()) as { project?: { id: string; name: string }; error?: string };
+    const data = (await res.json()) as {
+      project?: { id: string; name: string };
+      error?: string;
+    };
     if (!res.ok || !data.project) {
       setError(data.error ?? "Could not convert lead into project.");
       return;
     }
     await handleStatusChange(lead.id, "won");
-    setNotice(`Created project "${data.project.name}" from won lead.`);
+    const msg = `Created project "${data.project.name}" from won lead.`;
+    setNotice(msg);
+    notify({ tone: "success", title: "Lead converted to project", description: msg });
   }
 
+  const safePage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filtered.length / pageSize))
+  );
+  const pageItems = filtered.slice(
+    (safePage - 1) * pageSize,
+    safePage * pageSize
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="heading-4 text-white">Clients and Enquiries</h1>
@@ -191,10 +233,13 @@ export function ClientsClient({
           <Button
             variant="primary"
             size="sm"
-            onClick={() => setShowCreate((prev) => !prev)}
+            onClick={() => {
+              setError(null);
+              setShowCreate(true);
+            }}
           >
             <Plus size={16} />
-            {showCreate ? "Close Form" : "New Enquiry"}
+            New Enquiry
           </Button>
         ) : null}
       </div>
@@ -202,163 +247,79 @@ export function ClientsClient({
       {error ? <InlineAlert tone="error" message={error} /> : null}
       {notice ? <InlineAlert tone="success" message={notice} /> : null}
 
-      {showCreate && canEdit ? (
-        <Card className="space-y-4">
-          <h2 className="title-3 text-white">Log Client Lead or Enquiry</h2>
-          <form onSubmit={handleCreateLead} className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Company Name
-              </label>
-              <Input
-                required
-                value={companyName}
-                onChange={(e) => setCompanyName(e.target.value)}
-                placeholder="Apex Commerce Pvt Ltd"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Name
-              </label>
-              <Input
-                required
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-                placeholder="Priya Nair"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Email
-              </label>
-              <Input
-                type="email"
-                value={contactEmail}
-                onChange={(e) => setContactEmail(e.target.value)}
-                placeholder="priya@apexcommerce.in"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Phone (E.164)
-              </label>
-              <Input
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="+919876543210"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Lead Source
-              </label>
-              <Select
-                value={source}
-                onChange={(e) => setSource(e.target.value as LeadSource)}
-              >
-                {LEAD_SOURCES.map((src) => (
-                  <option key={src} value={src}>
-                    {formatLabel(src)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="caption-4 mb-1 block text-neutral-300">
-                  Assigned To
-                </label>
-                <Select
-                  value={assignedUserId}
-                  onChange={(e) => setAssignedUserId(e.target.value)}
-                >
-                  {team.map((m) => (
-                    <option key={m.userId} value={m.userId}>
-                      {m.fullName}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="caption-4 mb-1 block text-neutral-300">
-                  Follow Up
-                </label>
-                <Input
-                  type="date"
-                  value={nextFollowUpAt}
-                  onChange={(e) => setNextFollowUpAt(e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="sm:col-span-2">
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Project Requirements
-              </label>
-              <Textarea
-                required
-                rows={3}
-                value={requirements}
-                onChange={(e) => setRequirements(e.target.value)}
-                placeholder="Web design, booking workflow, and CRM integration"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" variant="primary" disabled={submitting}>
-                {submitting ? "Saving..." : "Save Client Lead"}
-              </Button>
-            </div>
-          </form>
-        </Card>
-      ) : null}
+      <div className="space-y-3">
+        <SegmentedTabs<string>
+          value={statusFilter}
+          onChange={(next) => {
+            setStatusFilter(next);
+            setPage(1);
+          }}
+          items={[
+            { value: "all", label: "All", count: countsByStatus.all },
+            { value: "new", label: "New", count: countsByStatus.new },
+            {
+              value: "contacted",
+              label: "Contacted",
+              count: countsByStatus.contacted,
+            },
+            {
+              value: "qualified",
+              label: "Qualified",
+              count: countsByStatus.qualified,
+            },
+            {
+              value: "proposal_pending",
+              label: "Proposal",
+              count: countsByStatus.proposal_pending,
+            },
+            { value: "won", label: "Won", count: countsByStatus.won },
+          ]}
+        />
 
-      <Card className="flex flex-wrap items-center gap-3">
-        <div className="relative min-w-[200px] flex-1">
-          <MagnifyingGlass
-            size={16}
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
-          />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search company, contact, or requirements..."
-            className="pl-9"
-          />
-        </div>
-        <div className="w-48">
-          <Select
-            aria-label="Filter lead status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="all">All Statuses</option>
-            {LEAD_STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {formatLabel(st)}
-              </option>
-            ))}
-          </Select>
-        </div>
-      </Card>
+        <Card className="p-3">
+          <div className="relative">
+            <MagnifyingGlass
+              size={16}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-500"
+            />
+            <Input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search company, contact, or project requirements..."
+              className="pl-9"
+            />
+          </div>
+        </Card>
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState
           icon={<Buildings size={20} />}
-          title="No client enquiries yet"
+          title="No client enquiries match"
           description="Log a client lead manually or connect SAI-07-Client-Enquiry from n8n to capture website enquiries automatically."
         />
       ) : (
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
-            {filtered
-              .slice((page - 1) * pageSize, page * pageSize)
-              .map((lead) => (
-                <Card key={lead.id} className="space-y-3">
+            {pageItems.map((lead) => (
+              <Card
+                key={lead.id}
+                interactive
+                className="flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h2 className="title-3 truncate text-white">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLead(lead)}
+                        className="title-3 truncate text-left text-white hover:text-blue-400 transition-colors duration-200 cursor-pointer"
+                      >
                         {lead.company_name}
-                      </h2>
+                      </button>
                       <p className="caption-4 text-neutral-400">
                         {lead.contact_name}
                         {lead.contact_email ? ` · ${lead.contact_email}` : ""}
@@ -369,8 +330,12 @@ export function ClientsClient({
                     </Badge>
                   </div>
 
-                  <p className="body-6 text-neutral-300">{lead.requirements}</p>
+                  <p className="body-6 line-clamp-3 text-neutral-300">
+                    {lead.requirements}
+                  </p>
+                </div>
 
+                <div className="space-y-3">
                   <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
                     <span className="caption-5 text-neutral-400">
                       Owner:{" "}
@@ -379,7 +344,7 @@ export function ClientsClient({
                         : "Unassigned"}{" "}
                       · Source: {formatLabel(lead.source)}
                     </span>
-                    <span className="caption-5 text-neutral-400">
+                    <span className="caption-5 font-mono tabular-nums text-neutral-400">
                       Follow up {formatISTDate(lead.next_follow_up_at)}
                     </span>
                   </SurfaceTile>
@@ -404,29 +369,225 @@ export function ClientsClient({
                         ))}
                       </Select>
 
-                      {lead.status !== "won" ? (
+                      <div className="flex items-center gap-2">
                         <Button
                           size="sm"
-                          variant="secondary"
-                          onClick={() => void convertLeadToProject(lead)}
+                          variant="ghost"
+                          onClick={() => setSelectedLead(lead)}
                         >
-                          Convert to Project
-                          <ArrowRight size={14} />
+                          Inspect
                         </Button>
-                      ) : null}
+                        {lead.status !== "won" ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void convertLeadToProject(lead)}
+                          >
+                            Convert to Project
+                            <ArrowRight size={14} />
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   ) : null}
-                </Card>
-              ))}
+                </div>
+              </Card>
+            ))}
           </div>
+
           <PaginationControls
-            page={Math.min(page, Math.max(1, Math.ceil(filtered.length / pageSize)))}
+            page={safePage}
             totalItems={filtered.length}
             pageSize={pageSize}
             onPageChange={setPage}
           />
         </div>
       )}
+
+      {/* New Client Enquiry Drawer */}
+      <SlideOverDrawer
+        open={showCreate && canEdit}
+        onClose={() => setShowCreate(false)}
+        title="Log Client Lead or Enquiry"
+        subtitle="Capture incoming client requirements and assign follow up ownership."
+      >
+        <form onSubmit={handleCreateLead} className="space-y-4">
+          {error ? <InlineAlert tone="error" message={error} /> : null}
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Company Name
+            </label>
+            <Input
+              required
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              placeholder="Apex Commerce Pvt Ltd"
+            />
+          </div>
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Contact Name
+            </label>
+            <Input
+              required
+              value={contactName}
+              onChange={(e) => setContactName(e.target.value)}
+              placeholder="Priya Nair"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Contact Email
+              </label>
+              <Input
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="priya@apexcommerce.in"
+              />
+            </div>
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Contact Phone (E.164)
+              </label>
+              <Input
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="+919876543210"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Lead Source
+              </label>
+              <Select
+                value={source}
+                onChange={(e) => setSource(e.target.value as LeadSource)}
+              >
+                {LEAD_SOURCES.map((src) => (
+                  <option key={src} value={src}>
+                    {formatLabel(src)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Assigned To
+              </label>
+              <Select
+                value={assignedUserId}
+                onChange={(e) => setAssignedUserId(e.target.value)}
+              >
+                {team.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.fullName}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Follow Up Date
+            </label>
+            <Input
+              type="date"
+              value={nextFollowUpAt}
+              onChange={(e) => setNextFollowUpAt(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Project Requirements
+            </label>
+            <Textarea
+              required
+              rows={4}
+              value={requirements}
+              onChange={(e) => setRequirements(e.target.value)}
+              placeholder="Web design, booking workflow, and CRM integration"
+            />
+          </div>
+          <div className="flex items-center gap-2 pt-2">
+            <Button type="submit" variant="primary" disabled={submitting}>
+              {submitting ? "Saving..." : "Save Client Lead"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowCreate(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </SlideOverDrawer>
+
+      {/* Lead Detail Drawer */}
+      <SlideOverDrawer
+        open={Boolean(selectedLead)}
+        onClose={() => setSelectedLead(null)}
+        title={selectedLead?.company_name ?? "Client Lead"}
+        subtitle={selectedLead?.contact_name}
+      >
+        {selectedLead ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={leadStatusTone(selectedLead.status)}>
+                {formatLabel(selectedLead.status)}
+              </Badge>
+              <Badge tone="neutral">{formatLabel(selectedLead.source)}</Badge>
+              {selectedLead.estimated_value_inr ? (
+                <Badge tone="blue">
+                  INR{" "}
+                  {selectedLead.estimated_value_inr.toLocaleString("en-IN")}
+                </Badge>
+              ) : null}
+            </div>
+
+            <SurfaceTile className="space-y-2">
+              <p className="caption-4 text-neutral-400">Contact Details</p>
+              <p className="body-5 text-white">{selectedLead.contact_name}</p>
+              {selectedLead.contact_email ? (
+                <p className="caption-4 text-neutral-300">
+                  {selectedLead.contact_email}
+                </p>
+              ) : null}
+              {selectedLead.contact_phone ? (
+                <p className="caption-4 font-mono text-neutral-300">
+                  {selectedLead.contact_phone}
+                </p>
+              ) : null}
+              <p className="caption-5 text-neutral-400">
+                Follow up: {formatISTDate(selectedLead.next_follow_up_at)} ·
+                Created: {formatISTDate(selectedLead.created_at)}
+              </p>
+            </SurfaceTile>
+
+            <SurfaceTile className="space-y-1.5">
+              <p className="caption-4 text-neutral-400">Requirements</p>
+              <p className="body-6 text-neutral-200">
+                {selectedLead.requirements}
+              </p>
+            </SurfaceTile>
+
+            {canEdit && selectedLead.status !== "won" ? (
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={() => void convertLeadToProject(selectedLead)}
+              >
+                Convert to Active Project
+                <ArrowRight size={14} />
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </SlideOverDrawer>
     </div>
   );
 }

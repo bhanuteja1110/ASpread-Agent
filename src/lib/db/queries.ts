@@ -36,6 +36,22 @@ export interface AutomationHealthSummary {
   recentRuns: AutomationRun[];
 }
 
+export interface OverviewTaskSummary {
+  id: string;
+  status: Task["status"];
+  priority: Task["priority"];
+  due_at: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface OverviewProjectSummary {
+  id: string;
+  status: Project["status"];
+  deadline_at: string | null;
+  created_at: string;
+}
+
 export interface OverviewSnapshot {
   metrics: {
     activeProjects: number;
@@ -47,10 +63,13 @@ export interface OverviewSnapshot {
     blockedTasks: number;
     pendingApprovals: number;
   };
+  taskSummaries: OverviewTaskSummary[];
+  projectSummaries: OverviewProjectSummary[];
   overdueProjectList: Project[];
   urgentTaskList: Task[];
   teamWorkload: TeamWorkloadRow[];
   recentActivity: ActionLog[];
+  recentAiActions: ActionLog[];
   pendingApprovals: Approval[];
   automationHealth: AutomationHealthSummary;
 }
@@ -262,8 +281,29 @@ export async function getOverviewSnapshot(
     },
     overdueProjectList,
     urgentTaskList,
+    taskSummaries: tasks.map((t) => ({
+      id: t.id,
+      status: t.status,
+      priority: t.priority,
+      due_at: t.due_at,
+      created_at: t.created_at,
+      completed_at: t.completed_at,
+    })),
+    projectSummaries: projects.map((p) => ({
+      id: p.id,
+      status: p.status,
+      deadline_at: p.deadline_at,
+      created_at: p.created_at,
+    })),
     teamWorkload,
     recentActivity,
+    recentAiActions: recentActivity
+      .filter(
+        (a) =>
+          a.actor_channel === "ai_assistant" ||
+          a.action_name.startsWith("ai_tool.")
+      )
+      .slice(0, 6),
     pendingApprovals,
     automationHealth: {
       totalWorkflows: autoConfigs.length,

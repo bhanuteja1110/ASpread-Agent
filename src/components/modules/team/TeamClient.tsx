@@ -3,7 +3,9 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
+  Check,
   CheckCircle,
+  Copy,
   PaperPlaneTilt,
   TelegramLogo,
   UserPlus,
@@ -11,7 +13,11 @@ import {
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
 import { formatLabel } from "@/lib/utils";
-import type { Invitation, MemberRole, TelegramContact } from "@/lib/domain/types";
+import type {
+  Invitation,
+  MemberRole,
+  TelegramContact,
+} from "@/lib/domain/types";
 import {
   Badge,
   Button,
@@ -22,6 +28,7 @@ import {
   Select,
   SurfaceTile,
 } from "@/components/ui/primitives";
+import { SlideOverDrawer, useToast } from "@/components/ui/overlays";
 
 export interface TeamMemberView {
   userId: string;
@@ -49,6 +56,7 @@ export function TeamClient({
   telegramMockMode: boolean;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
   const [members, setMembers] = useState(initialMembers);
   const [invitations, setInvitations] = useState(initialInvitations);
 
@@ -63,6 +71,7 @@ export function TeamClient({
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(
     null
   );
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const [tgMemberId, setTgMemberId] = useState(initialMembers[0]?.userId ?? "");
   const [tgChatId, setTgChatId] = useState("");
@@ -74,6 +83,25 @@ export function TeamClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  async function copyInviteUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      notify({
+        tone: "success",
+        title: "Onboarding link copied",
+        description: "Share it securely with the invited employee.",
+      });
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      notify({
+        tone: "error",
+        title: "Clipboard unavailable",
+        description: "Copy the generated link manually.",
+      });
+    }
+  }
 
   async function handleCreateInvite(event: FormEvent) {
     event.preventDefault();
@@ -108,7 +136,13 @@ export function TeamClient({
       setInviteName("");
       setInviteTitle("");
       setInvitePhone("");
+      setInviteOpen(false);
       setNotice("Invitation created. Share the one time onboarding link below.");
+      notify({
+        tone: "success",
+        title: "Invitation created",
+        description: data.invitation.email,
+      });
       router.refresh();
     } finally {
       setBusy(false);
@@ -118,6 +152,10 @@ export function TeamClient({
   async function handleRoleChange(userId: string, role: MemberRole) {
     setError(null);
     setNotice(null);
+    const snapshot = members;
+    setMembers((prev) =>
+      prev.map((m) => (m.userId === userId ? { ...m, role } : m))
+    );
     const res = await fetch("/api/team", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -125,18 +163,23 @@ export function TeamClient({
     });
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
+      setMembers(snapshot);
       setError(data.error ?? "Failed to update role.");
+      notify({ tone: "error", title: "Role change blocked", description: data.error });
       return;
     }
-    setMembers((prev) =>
-      prev.map((m) => (m.userId === userId ? { ...m, role } : m))
-    );
-    setNotice("Member role updated.");
+    setNotice("Updated member role.");
+    notify({ tone: "success", title: `Role changed to ${formatLabel(role)}` });
     router.refresh();
   }
 
   async function handleToggleActive(userId: string, isActive: boolean) {
     setError(null);
+    setNotice(null);
+    const snapshot = members;
+    setMembers((prev) =>
+      prev.map((m) => (m.userId === userId ? { ...m, isActive } : m))
+    );
     const res = await fetch("/api/team", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -144,12 +187,15 @@ export function TeamClient({
     });
     const data = (await res.json()) as { error?: string };
     if (!res.ok) {
-      setError(data.error ?? "Failed to update active status.");
+      setMembers(snapshot);
+      setError(data.error ?? "Failed to update member status.");
+      notify({ tone: "error", title: "Update failed", description: data.error });
       return;
     }
-    setMembers((prev) =>
-      prev.map((m) => (m.userId === userId ? { ...m, isActive } : m))
-    );
+    notify({
+      tone: "success",
+      title: isActive ? "Member reactivated" : "Member deactivated",
+    });
     router.refresh();
   }
 
@@ -196,6 +242,11 @@ export function TeamClient({
         )
       );
       setNotice(`Registered and verified Telegram for ${member.fullName}.`);
+      notify({
+        tone: "success",
+        title: "Telegram contact saved",
+        description: member.fullName,
+      });
       setTgChatId("");
       setTgUsername("");
       router.refresh();
@@ -223,18 +274,29 @@ export function TeamClient({
     };
     if (!res.ok || !data.ok) {
       setError(data.error ?? "Telegram test send failed.");
+      notify({
+        tone: "error",
+        title: "Telegram send failed",
+        description: data.error,
+      });
       return;
     }
-    setNotice(
+    const msg =
       data.deliveryMode === "mock"
         ? "Simulated Telegram message logged in development mock mode."
-        : "Telegram message sent via official Bot API."
-    );
+        : "Telegram message sent via official Bot API.";
+    setNotice(msg);
+    notify({ tone: "success", title: "Telegram notification sent", description: msg });
     router.refresh();
   }
 
+  const verifiedCount = members.filter(
+    (m) => m.telegramContact?.is_verified
+  ).length;
+  const activeCount = members.filter((m) => m.isActive).length;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <h1 className="heading-4 text-white">Team Management</h1>
@@ -244,102 +306,50 @@ export function TeamClient({
           </p>
         </div>
 
-        {canManageTeam ? (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setInviteOpen((prev) => !prev)}
-          >
-            <UserPlus size={16} />
-            {inviteOpen ? "Close Invite Form" : "Invite Member"}
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="neutral">
+            Active: <span className="font-mono">{activeCount}/{members.length}</span>
+          </Badge>
+          <Badge tone="green">
+            Telegram Verified: <span className="font-mono">{verifiedCount}</span>
+          </Badge>
+          {canManageTeam ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setError(null);
+                setInviteOpen(true);
+              }}
+            >
+              <UserPlus size={16} />
+              Invite Member
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {error ? <InlineAlert tone="error" message={error} /> : null}
       {notice ? <InlineAlert tone="success" message={notice} /> : null}
       {generatedInviteUrl ? (
-        <SurfaceTile className="space-y-1 border-blue-500/40">
-          <p className="caption-3 text-blue-300">
-            One Time Employee Onboarding Link
-          </p>
-          <p className="font-mono text-xs break-all text-white">
-            {generatedInviteUrl}
-          </p>
+        <SurfaceTile className="animate-aspread-scale flex flex-wrap items-center justify-between gap-3 border-blue-500/40">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="caption-3 text-blue-300">
+              One Time Employee Onboarding Link
+            </p>
+            <p className="font-mono text-xs break-all text-white">
+              {generatedInviteUrl}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void copyInviteUrl(generatedInviteUrl)}
+          >
+            {copiedLink ? <Check size={14} /> : <Copy size={14} />}
+            {copiedLink ? "Copied" : "Copy Link"}
+          </Button>
         </SurfaceTile>
-      ) : null}
-
-      {inviteOpen && canManageTeam ? (
-        <Card className="space-y-4">
-          <h2 className="title-3 text-white">Invite Studio Member</h2>
-          <form onSubmit={handleCreateInvite} className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Full Name
-              </label>
-              <Input
-                required
-                value={inviteName}
-                onChange={(e) => setInviteName(e.target.value)}
-                placeholder="Rahul Sharma"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Work Email
-              </label>
-              <Input
-                type="email"
-                required
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="rahul@aspread.studio"
-              />
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Role
-              </label>
-              <Select
-                value={inviteRole}
-                onChange={(e) =>
-                  setInviteRole(
-                    e.target.value as "admin" | "manager" | "member"
-                  )
-                }
-              >
-                <option value="member">Member</option>
-                <option value="manager">Manager</option>
-                <option value="admin">Admin</option>
-              </Select>
-            </div>
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Contact Number (E.164, Optional)
-              </label>
-              <Input
-                value={invitePhone}
-                onChange={(e) => setInvitePhone(e.target.value)}
-                placeholder="+919876543210"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Job Title (Optional)
-              </label>
-              <Input
-                value={inviteTitle}
-                onChange={(e) => setInviteTitle(e.target.value)}
-                placeholder="Frontend Developer"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="submit" variant="primary" disabled={busy}>
-                {busy ? "Creating Invite..." : "Generate Invite Link"}
-              </Button>
-            </div>
-          </form>
-        </Card>
       ) : null}
 
       {/* Team Directory */}
@@ -370,6 +380,7 @@ export function TeamClient({
               return (
                 <SurfaceTile
                   key={member.userId}
+                  interactive
                   className="flex flex-wrap items-center justify-between gap-4"
                 >
                   <div className="min-w-0 space-y-1">
@@ -378,7 +389,10 @@ export function TeamClient({
                       <Badge tone={member.isActive ? "green" : "red"}>
                         {member.isActive ? "Active" : "Inactive"}
                       </Badge>
-                      <Badge tone="blue">{member.openTasks} open tasks</Badge>
+                      <Badge tone="blue">
+                        <span className="font-mono">{member.openTasks}</span>{" "}
+                        open tasks
+                      </Badge>
                       <Badge tone={verified ? "green" : "amber"}>
                         <TelegramLogo size={12} />
                         {verified
@@ -456,7 +470,10 @@ export function TeamClient({
                 Register and Verify Employee Telegram
               </h2>
             </div>
-            <form onSubmit={handleRegisterAndVerifyTelegram} className="space-y-3">
+            <form
+              onSubmit={handleRegisterAndVerifyTelegram}
+              className="space-y-3"
+            >
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
                   Team Member
@@ -495,8 +512,9 @@ export function TeamClient({
                 </div>
               </div>
               <p className="caption-5 text-neutral-400">
-                If you save only a Telegram @username, the employee simply sends{" "}
-                <span className="font-mono text-white">/start</span> to your bot
+                If you save only a Telegram @username, the employee sends{" "}
+                <span className="font-mono text-white">/start</span> to{" "}
+                <span className="font-mono text-blue-300">@aspread1_bot</span>{" "}
                 once to link their numeric chat_id automatically.
               </p>
               <div>
@@ -522,7 +540,7 @@ export function TeamClient({
                 No invitations sent yet.
               </p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                 {invitations.map((inv) => (
                   <SurfaceTile
                     key={inv.id}
@@ -547,6 +565,92 @@ export function TeamClient({
           </Card>
         </div>
       ) : null}
+
+      {/* Invite Member Slide-Over Drawer */}
+      <SlideOverDrawer
+        open={inviteOpen && canManageTeam}
+        onClose={() => setInviteOpen(false)}
+        title="Invite Studio Member"
+        subtitle="Generates a one time, hashed onboarding URL on your domain."
+      >
+        <form onSubmit={handleCreateInvite} className="space-y-4">
+          {error ? <InlineAlert tone="error" message={error} /> : null}
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Full Name
+            </label>
+            <Input
+              required
+              value={inviteName}
+              onChange={(e) => setInviteName(e.target.value)}
+              placeholder="Rahul Sharma"
+            />
+          </div>
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Work Email
+            </label>
+            <Input
+              type="email"
+              required
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+              placeholder="rahul@aspread.studio"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Role
+              </label>
+              <Select
+                value={inviteRole}
+                onChange={(e) =>
+                  setInviteRole(
+                    e.target.value as "admin" | "manager" | "member"
+                  )
+                }
+              >
+                <option value="member">Member</option>
+                <option value="manager">Manager</option>
+                <option value="admin">Admin</option>
+              </Select>
+            </div>
+            <div>
+              <label className="caption-4 mb-1 block text-neutral-300">
+                Contact Number (E.164, Optional)
+              </label>
+              <Input
+                value={invitePhone}
+                onChange={(e) => setInvitePhone(e.target.value)}
+                placeholder="+919876543210"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="caption-4 mb-1 block text-neutral-300">
+              Job Title (Optional)
+            </label>
+            <Input
+              value={inviteTitle}
+              onChange={(e) => setInviteTitle(e.target.value)}
+              placeholder="Frontend Developer"
+            />
+          </div>
+          <div className="flex items-center gap-2 pt-2">
+            <Button type="submit" variant="primary" disabled={busy}>
+              {busy ? "Creating Invite..." : "Generate Invite Link"}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setInviteOpen(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </SlideOverDrawer>
     </div>
   );
 }

@@ -7,6 +7,7 @@ import { ShieldCheck, UserPlus } from "@phosphor-icons/react";
 import {
   Badge,
   Button,
+  buttonClasses,
   Card,
   InlineAlert,
   Input,
@@ -92,10 +93,11 @@ export function InviteAcceptClient({
                 "This invitation link is invalid, expired, or has already been accepted."
               }
             />
-            <Link href="/login">
-              <Button variant="secondary" size="sm">
-                Return to Sign In
-              </Button>
+            <Link
+              href="/login"
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
+            >
+              Return to Sign In
             </Link>
           </div>
         ) : done ? (

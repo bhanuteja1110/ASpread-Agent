@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Compass } from "@phosphor-icons/react/dist/ssr";
-import { Button, Card } from "@/components/ui/primitives";
+import { buttonClasses, Card } from "@/components/ui/primitives";
 
 export default function NotFoundPage() {
   return (
@@ -19,10 +19,11 @@ export default function NotFoundPage() {
             access to view it.
           </p>
         </div>
-        <Link href="/" className="inline-block">
-          <Button variant="primary" size="sm">
-            Back to Overview
-          </Button>
+        <Link
+          href="/"
+          className={buttonClasses({ variant: "primary", size: "sm" })}
+        >
+          Back to Overview
         </Link>
       </Card>
     </main>

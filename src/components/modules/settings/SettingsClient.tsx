@@ -4,8 +4,11 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowClockwise,
+  Check,
+  Copy,
   GearSix,
   Key,
+  Pulse,
   ShieldCheck,
   TelegramLogo,
 } from "@phosphor-icons/react";
@@ -27,9 +30,12 @@ import {
   Card,
   InlineAlert,
   Input,
+  SegmentedTabs,
   Select,
   SurfaceTile,
+  Switch,
 } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/overlays";
 
 const ROLES: MemberRole[] = ["admin", "manager", "member"];
 
@@ -43,6 +49,8 @@ const DEFAULT_MODEL_BY_PROVIDER: Record<
   anthropic: "claude-3-7-sonnet-latest",
   gemini: "gemini-2.5-flash",
 };
+
+type SettingsSection = "workspace" | "telegram" | "health" | "permissions";
 
 function healthBadgeTone(state: ConfigHealthState) {
   if (state === "HEALTHY" || state === "CONFIGURED") return "green";
@@ -68,6 +76,9 @@ export function SettingsClient({
   appUrl: string;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
+  const [section, setSection] = useState<SettingsSection>("workspace");
+
   const [orgName, setOrgName] = useState(organization.name);
   const [aiProvider, setAiProvider] = useState(initialSettings.ai_provider);
   const [aiModel, setAiModel] = useState(initialSettings.ai_model);
@@ -83,14 +94,28 @@ export function SettingsClient({
     useState<IntegrationHealthReport>(initialHealthReport);
   const [probing, setProbing] = useState(false);
   const [syncingWebhook, setSyncingWebhook] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const webhookUrl = `${appUrl}/api/webhooks/telegram`;
+
   function handleProviderChange(nextProvider: BusinessSettings["ai_provider"]) {
     setAiProvider(nextProvider);
     setAiModel(DEFAULT_MODEL_BY_PROVIDER[nextProvider]);
+  }
+
+  async function copyWebhookUrl() {
+    try {
+      await navigator.clipboard.writeText(webhookUrl);
+      setCopiedWebhook(true);
+      notify({ tone: "success", title: "Webhook URL copied" });
+      setTimeout(() => setCopiedWebhook(false), 1800);
+    } catch {
+      notify({ tone: "error", title: "Clipboard unavailable" });
+    }
   }
 
   async function runLiveCheck() {
@@ -107,7 +132,9 @@ export function SettingsClient({
         return;
       }
       setHealthReport(data);
-      setNotice(`Live integration health check completed (${data.overallState}).`);
+      const msg = `Live integration health check completed (${data.overallState}).`;
+      setNotice(msg);
+      notify({ tone: "success", title: "Health probe complete", description: msg });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Probe request failed.");
     } finally {
@@ -130,9 +157,16 @@ export function SettingsClient({
       };
       if (!res.ok || !data.ok) {
         setError(data.error ?? "Failed to register Telegram webhook.");
+        notify({
+          tone: "error",
+          title: "Webhook sync failed",
+          description: data.error,
+        });
         return;
       }
-      setNotice(`Telegram webhook synced to ${data.webhookUrl}.`);
+      const msg = `Telegram webhook synced to ${data.webhookUrl}.`;
+      setNotice(msg);
+      notify({ tone: "success", title: "Telegram webhook active", description: msg });
       await runLiveCheck();
     } catch (err) {
       setError(
@@ -171,6 +205,7 @@ export function SettingsClient({
         return;
       }
       setNotice("Workspace settings saved.");
+      notify({ tone: "success", title: "Workspace settings saved" });
       router.refresh();
     } finally {
       setSaving(false);
@@ -210,6 +245,11 @@ export function SettingsClient({
     };
     if (!res.ok || !data.permission) {
       setError(data.error ?? "Could not update permission.");
+      notify({
+        tone: "error",
+        title: "Policy update failed",
+        description: data.error,
+      });
       return;
     }
 
@@ -218,31 +258,66 @@ export function SettingsClient({
         p.role === role && p.tool_name === toolName ? data.permission! : p
       )
     );
-    setNotice(`Updated ${toolName} policy for ${role}.`);
+    const msg = `Updated ${toolName} policy for ${role}.`;
+    setNotice(msg);
+    notify({ tone: "success", title: msg });
     router.refresh();
   }
 
   return (
-    <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="heading-4 text-white">Settings and Integrations</h1>
-        <p className="body-6 text-neutral-400">
-          Configure studio identity, AI models, live integration diagnostics,
-          Telegram setup, and role level AI permissions.
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="heading-4 text-white">Settings and Integrations</h1>
+          <p className="body-6 text-neutral-400">
+            Configure studio identity, AI models, Telegram Bot webhook setup,
+            live diagnostics, and role permissions.
+          </p>
+        </div>
+
+        <Badge tone={healthBadgeTone(healthReport.overallState)}>
+          System Health: {healthReport.overallState}
+        </Badge>
       </div>
 
       {error ? <InlineAlert tone="error" message={error} /> : null}
       {notice ? <InlineAlert tone="success" message={notice} /> : null}
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <SegmentedTabs<SettingsSection>
+        value={section}
+        onChange={setSection}
+        items={[
+          {
+            value: "workspace",
+            label: "Workspace & AI",
+            icon: <GearSix size={14} />,
+          },
+          {
+            value: "telegram",
+            label: "Telegram Bot",
+            icon: <TelegramLogo size={14} />,
+          },
+          {
+            value: "health",
+            label: "Integration Health",
+            icon: <Pulse size={14} />,
+          },
+          {
+            value: "permissions",
+            label: "Security & Roles",
+            icon: <ShieldCheck size={14} />,
+          },
+        ]}
+      />
+
+      {section === "workspace" ? (
         <Card className="space-y-4">
           <div className="flex items-center gap-2">
             <GearSix size={18} className="text-blue-400" />
             <h2 className="title-3 text-white">Studio and AI Configuration</h2>
           </div>
 
-          <form onSubmit={handleSaveSettings} className="space-y-3">
+          <form onSubmit={handleSaveSettings} className="max-w-2xl space-y-4">
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
                 Organization Name
@@ -268,8 +343,8 @@ export function SettingsClient({
                     )
                   }
                 >
-                  <option value="mock">Mock (Deterministic Planner)</option>
-                  <option value="nvidia">NVIDIA NIM</option>
+                  <option value="mock">Mock (Deterministic Local)</option>
+                  <option value="nvidia">NVIDIA NIM (Nemotron)</option>
                   <option value="openai">OpenAI</option>
                   <option value="anthropic">Anthropic</option>
                   <option value="gemini">Google Gemini</option>
@@ -277,7 +352,7 @@ export function SettingsClient({
               </div>
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
-                  Model Name
+                  Model Identifier
                 </label>
                 <Input
                   value={aiModel}
@@ -298,45 +373,119 @@ export function SettingsClient({
               />
             </div>
 
-            <div>
-              <label className="caption-4 mb-1 block text-neutral-300">
-                Telegram Bot Username (from @BotFather)
-              </label>
-              <Input
-                value={tgBotUsername}
-                disabled={!canEditSettings}
-                onChange={(e) => setTgBotUsername(e.target.value)}
-                placeholder="aspread_ops_bot"
-              />
-            </div>
-
-            <label className="flex items-center gap-2 text-sm text-neutral-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={tgEnabled}
-                disabled={!canEditSettings}
-                onChange={(e) => setTgEnabled(e.target.checked)}
-                className="accent-blue-500"
-              />
-              Enable Telegram Bot operational notifications
-            </label>
-
             {canEditSettings ? (
               <Button type="submit" variant="primary" disabled={saving}>
-                {saving ? "Saving..." : "Save Configuration"}
+                {saving ? "Saving..." : "Save Workspace Settings"}
               </Button>
             ) : null}
           </form>
         </Card>
+      ) : null}
 
+      {section === "telegram" ? (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card className="space-y-4">
+            <div className="flex items-center gap-2">
+              <TelegramLogo size={18} className="text-sky-400" />
+              <h2 className="title-3 text-white">Telegram Bot Preferences</h2>
+            </div>
+
+            <form onSubmit={handleSaveSettings} className="space-y-4">
+              <div>
+                <label className="caption-4 mb-1 block text-neutral-300">
+                  Telegram Bot Username (from @BotFather)
+                </label>
+                <Input
+                  value={tgBotUsername}
+                  disabled={!canEditSettings}
+                  onChange={(e) => setTgBotUsername(e.target.value)}
+                  placeholder="aspread1_bot"
+                />
+              </div>
+
+              <SurfaceTile className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="body-5 text-white">
+                    Enable Operational Telegram Alerts
+                  </p>
+                  <p className="caption-5 text-neutral-400">
+                    Dispatch verified task assignments, reminders, and reports.
+                  </p>
+                </div>
+                <Switch
+                  checked={tgEnabled}
+                  disabled={!canEditSettings}
+                  ariaLabel="Enable Telegram notifications"
+                  onCheckedChange={setTgEnabled}
+                />
+              </SurfaceTile>
+
+              {canEditSettings ? (
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? "Saving..." : "Save Telegram Settings"}
+                </Button>
+              ) : null}
+            </form>
+          </Card>
+
+          <Card className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Key size={18} className="text-blue-400" />
+              <h2 className="title-3 text-white">Webhook Registration</h2>
+            </div>
+
+            <SurfaceTile className="space-y-2">
+              <p className="caption-3 text-neutral-300">
+                Telegram Bot Webhook Callback URL
+              </p>
+              <p className="font-mono text-xs break-all text-blue-300">
+                {webhookUrl}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyWebhookUrl()}
+                >
+                  {copiedWebhook ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedWebhook ? "Copied" : "Copy URL"}
+                </Button>
+                {canEditSettings ? (
+                  <Button
+                    size="sm"
+                    variant="accent"
+                    disabled={syncingWebhook}
+                    onClick={() => void registerTelegramWebhook()}
+                  >
+                    {syncingWebhook ? "Syncing..." : "Sync Webhook to Telegram"}
+                  </Button>
+                ) : null}
+              </div>
+            </SurfaceTile>
+
+            <p className="body-6 text-neutral-400">
+              Incoming updates are verified server side via{" "}
+              <span className="font-mono text-xs text-white">
+                X-Telegram-Bot-Api-Secret-Token
+              </span>{" "}
+              using your private{" "}
+              <span className="font-mono text-xs text-white">
+                TELEGRAM_WEBHOOK_SECRET
+              </span>
+              . Text commands only; voice notes are declined safely.
+            </p>
+          </Card>
+        </div>
+      ) : null}
+
+      {section === "health" ? (
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <TelegramLogo size={18} className="text-sky-400" />
-              <h2 className="title-3 text-white">Integration Health</h2>
-              <Badge tone={healthBadgeTone(healthReport.overallState)}>
-                {healthReport.overallState}
-              </Badge>
+              <Pulse size={18} className="text-blue-400" />
+              <h2 className="title-3 text-white">
+                Live Connection & Environment Diagnostics
+              </h2>
             </div>
 
             {canEditSettings ? (
@@ -357,7 +506,7 @@ export function SettingsClient({
             checks run read only API verification without exposing keys.
           </p>
 
-          <div className="space-y-2">
+          <div className="grid gap-3 md:grid-cols-2">
             {healthReport.items.map((item) => (
               <SurfaceTile key={item.id} className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -372,6 +521,9 @@ export function SettingsClient({
                   </div>
                 </div>
                 <p className="caption-5 text-neutral-300">{item.summary}</p>
+                <p className="caption-5 font-mono truncate text-neutral-500">
+                  {item.details}
+                </p>
                 {item.missingVars.length > 0 ? (
                   <div className="space-y-1 pt-1">
                     {item.missingVars.map((mv) => (
@@ -385,114 +537,81 @@ export function SettingsClient({
               </SurfaceTile>
             ))}
           </div>
-
-          <SurfaceTile className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Key size={14} className="text-blue-400" />
-                <p className="caption-3 text-white">
-                  Telegram Bot Webhook Callback URL
-                </p>
-              </div>
-              {canEditSettings ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={syncingWebhook}
-                  onClick={() => void registerTelegramWebhook()}
-                >
-                  {syncingWebhook ? "Syncing..." : "Sync Webhook to Telegram"}
-                </Button>
-              ) : null}
-            </div>
-            <p className="font-mono text-xs break-all text-blue-300">
-              {appUrl}/api/webhooks/telegram
-            </p>
-            <p className="caption-5 text-neutral-400">
-              Verified via X-Telegram-Bot-Api-Secret-Token using your server
-              TELEGRAM_WEBHOOK_SECRET.
-            </p>
-          </SurfaceTile>
         </Card>
-      </div>
+      ) : null}
 
-      {/* Owner-only AI Permission Matrix */}
-      <Card className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldCheck size={18} className="text-blue-400" />
-            <h2 className="title-3 text-white">AI Tool Permission Matrix</h2>
+      {section === "permissions" ? (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck size={18} className="text-blue-400" />
+              <h2 className="title-3 text-white">AI Tool Permission Matrix</h2>
+            </div>
+            <Badge tone={isOwner ? "blue" : "neutral"}>
+              {isOwner ? "Owner Editable" : "Read Only (Owner Only)"}
+            </Badge>
           </div>
-          <Badge tone={isOwner ? "blue" : "neutral"}>
-            {isOwner ? "Owner Editable" : "Read Only (Owner Only)"}
-          </Badge>
-        </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
-          {ROLES.map((role) => {
-            const rows = permissions.filter((p) => p.role === role);
-            return (
-              <SurfaceTile key={role} className="space-y-3">
-                <p className="title-4 text-white">{formatLabel(role)} Role</p>
-                <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                  {rows.map((perm) => (
-                    <div
-                      key={perm.id}
-                      className="flex flex-col gap-1.5 rounded-lg border border-[#313131] bg-[#1F1F1F] p-2"
-                    >
-                      <span className="font-mono text-xs text-white">
-                        {perm.tool_name}
-                      </span>
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          disabled={!isOwner}
-                          onClick={() =>
-                            void togglePermission(
-                              role,
-                              perm.tool_name,
-                              "allowed",
-                              !perm.allowed
-                            )
-                          }
-                          className={`caption-5 rounded border px-2 py-0.5 cursor-pointer disabled:cursor-default ${
-                            perm.allowed
-                              ? "border-emerald-700 bg-emerald-950/60 text-emerald-300"
-                              : "border-red-800 bg-red-950/60 text-red-300"
-                          }`}
-                        >
-                          {perm.allowed ? "Allowed" : "Blocked"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!isOwner}
-                          onClick={() =>
-                            void togglePermission(
-                              role,
-                              perm.tool_name,
-                              "requires_owner_approval",
-                              !perm.requires_owner_approval
-                            )
-                          }
-                          className={`caption-5 rounded border px-2 py-0.5 cursor-pointer disabled:cursor-default ${
-                            perm.requires_owner_approval
-                              ? "border-amber-700 bg-amber-950/60 text-amber-300"
-                              : "border-[#313131] bg-[#272727] text-neutral-400"
-                          }`}
-                        >
-                          {perm.requires_owner_approval
-                            ? "Needs Approval"
-                            : "Auto Run"}
-                        </button>
+          <div className="grid gap-4 md:grid-cols-3">
+            {ROLES.map((role) => {
+              const rows = permissions.filter((p) => p.role === role);
+              return (
+                <SurfaceTile key={role} className="space-y-3">
+                  <p className="title-4 text-white">{formatLabel(role)} Role</p>
+                  <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                    {rows.map((perm) => (
+                      <div
+                        key={perm.id}
+                        className="flex flex-col gap-2 rounded-lg border border-[#313131] bg-[#1F1F1F] p-2.5"
+                      >
+                        <span className="font-mono text-xs text-white">
+                          {perm.tool_name}
+                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="caption-5 text-neutral-400">
+                            Allow execution
+                          </span>
+                          <Switch
+                            checked={perm.allowed}
+                            disabled={!isOwner}
+                            ariaLabel={`Allow ${perm.tool_name} for ${role}`}
+                            onCheckedChange={(next) =>
+                              void togglePermission(
+                                role,
+                                perm.tool_name,
+                                "allowed",
+                                next
+                              )
+                            }
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="caption-5 text-neutral-400">
+                            Owner approval
+                          </span>
+                          <Switch
+                            checked={perm.requires_owner_approval}
+                            disabled={!isOwner}
+                            ariaLabel={`Require owner approval for ${perm.tool_name} on ${role}`}
+                            onCheckedChange={(next) =>
+                              void togglePermission(
+                                role,
+                                perm.tool_name,
+                                "requires_owner_approval",
+                                next
+                              )
+                            }
+                          />
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </SurfaceTile>
-            );
-          })}
-        </div>
-      </Card>
+                    ))}
+                  </div>
+                </SurfaceTile>
+              );
+            })}
+          </div>
+        </Card>
+      ) : null}
     </div>
   );
 }

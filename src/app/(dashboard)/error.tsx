@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { WarningCircle } from "@phosphor-icons/react";
-import { Button, Card } from "@/components/ui/primitives";
+import { Button, buttonClasses, Card } from "@/components/ui/primitives";
 
 export default function DashboardError({
   error,
@@ -31,10 +31,11 @@ export default function DashboardError({
           <Button variant="primary" size="sm" onClick={reset}>
             Try Again
           </Button>
-          <Link href="/">
-            <Button variant="secondary" size="sm">
-              Return to Overview
-            </Button>
+          <Link
+            href="/"
+            className={buttonClasses({ variant: "secondary", size: "sm" })}
+          >
+            Return to Overview
           </Link>
         </div>
       </Card>

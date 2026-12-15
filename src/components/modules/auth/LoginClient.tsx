@@ -143,8 +143,8 @@ export function LoginClient({
           </div>
         </div>
 
-        <div className="grid gap-6 md:grid-cols-5">
-          <Card className="space-y-4 md:col-span-3">
+        <div className="grid gap-6 lg:grid-cols-5">
+          <Card className="space-y-4 lg:col-span-3">
             {!health.supabaseConfigured ? (
               <div className="space-y-4">
                 <div className="flex items-center gap-2">
@@ -330,7 +330,7 @@ export function LoginClient({
             )}
           </Card>
 
-          <Card className="space-y-4 md:col-span-2">
+          <Card className="space-y-4 lg:col-span-2">
             <div className="flex items-center gap-2">
               <TerminalWindow size={18} className="text-blue-400" />
               <h2 className="title-3 text-white">Runtime Diagnostics</h2>
@@ -400,12 +400,15 @@ function StatusRow({
   okText: string;
   offText: string;
 }) {
+  const displayValue = ok ? okText : offText;
   return (
-    <div className="flex items-center justify-between gap-2 rounded-lg border border-[#313131] bg-[#272727] px-3 py-2">
-      <span className="caption-4 text-neutral-300">{label}</span>
-      <Badge tone={ok ? "green" : "amber"}>
-        {ok ? <CheckCircle size={12} weight="fill" /> : null}
-        {ok ? okText : offText}
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#313131] bg-[#272727] px-3 py-2">
+      <span className="caption-4 shrink-0 text-neutral-300">{label}</span>
+      <Badge tone={ok ? "green" : "amber"} className="min-w-0 max-w-[200px]">
+        {ok ? <CheckCircle size={12} weight="fill" className="shrink-0" /> : null}
+        <span className="truncate" title={displayValue}>
+          {displayValue}
+        </span>
       </Badge>
     </div>
   );

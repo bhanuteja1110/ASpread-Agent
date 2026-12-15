@@ -1,40 +1,77 @@
 "use client";
 
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowClockwise,
   BookOpenText,
+  CaretDown,
+  CaretRight,
   ChatText,
+  Check,
   CheckCircle,
   Clock,
+  Copy,
   Eraser,
+  MagnifyingGlass,
   PaperPlaneRight,
   Plus,
+  Robot,
   ShieldWarning,
   StopCircle,
   WarningCircle,
   Wrench,
 } from "@phosphor-icons/react";
 import { formatISTDateTime, nowUtcIso } from "@/lib/domain/dates";
-import { formatLabel } from "@/lib/utils";
+import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
+import { cn, formatLabel } from "@/lib/utils";
 import type { Conversation, Message } from "@/lib/domain/types";
 import {
   Badge,
   Button,
   Card,
   InlineAlert,
+  Input,
   SkeletonBlock,
   SurfaceTile,
   Textarea,
 } from "@/components/ui/primitives";
+import { SlideOverDrawer, useToast } from "@/components/ui/overlays";
 
-const SAMPLE_COMMANDS = [
-  "Create a task for Rahul to finish the homepage by Friday",
-  "Show overdue projects",
-  "What is Rahul currently working on?",
-  "Send a task reminder to Kiran",
-  "Prepare today's business report",
-  "What services and packages does ASpread offer?",
+const SUGGESTION_GROUPS: ReadonlyArray<{
+  label: string;
+  items: readonly string[];
+}> = [
+  {
+    label: "Tasks & Team",
+    items: [
+      "Create a task for Rahul to finish the homepage by Friday",
+      "What is Rahul currently working on?",
+      "Send a task reminder to Kiran",
+    ],
+  },
+  {
+    label: "Projects & Reports",
+    items: [
+      "Show overdue projects",
+      "Prepare today's business report",
+      "What services and packages does ASpread offer?",
+    ],
+  },
+];
+
+const EXECUTION_STAGES: readonly string[] = [
+  "Understanding request",
+  "Checking role permissions",
+  "Querying workspace and knowledge",
+  "Executing permitted studio tools",
+  "Saving audit activity",
 ];
 
 interface ChatToolResultView {
@@ -101,7 +138,7 @@ function FormattedMessageBody({ body }: { body: string }) {
         if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
           return (
             <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-400" />
               <span>{renderInlineFormatted(trimmed.slice(2))}</span>
             </div>
           );
@@ -131,14 +168,20 @@ export function AssistantChatClient({
   initialActiveConversationId: string | null;
   providerLabel: string;
 }) {
+  const { notify } = useToast();
   const [conversations, setConversations] =
     useState<Conversation[]>(initialConversations);
+  const [historySearch, setHistorySearch] = useState("");
+  const debouncedHistorySearch = useDebouncedValue(historySearch, 150);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+
   const [activeConversationId, setActiveConversationId] = useState<
     string | null
   >(initialActiveConversationId);
   const [messages, setMessages] = useState<Message[]>(initialMessages);
   const [inputText, setInputText] = useState("");
   const [sending, setSending] = useState(false);
+  const [stageIndex, setStageIndex] = useState(0);
   const [loadingThread, setLoadingThread] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearing, setClearing] = useState(false);
@@ -148,13 +191,102 @@ export function AssistantChatClient({
     {}
   );
   const [lastCitations, setLastCitations] = useState<string[]>([]);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Smooth client-side text stream reveal for newest assistant reply
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [streamedChars, setStreamedChars] = useState<number>(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const filteredConversations = useMemo(() => {
+    const q = debouncedHistorySearch.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter((c) => c.title.toLowerCase().includes(q));
+  }, [conversations, debouncedHistorySearch]);
+
+  // Progress stage animation while request is executing
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setInterval(() => {
+      setStageIndex((prev) =>
+        prev < EXECUTION_STAGES.length - 1 ? prev + 1 : prev
+      );
+    }, 650);
+    return () => clearInterval(timer);
+  }, [sending]);
+
+  // Smoothly auto-resize composer height up to 168px
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
+  }, [inputText]);
+
+  // Auto-scroll gently to bottom on new message or stream updates
+  useEffect(() => {
+    threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, sending]);
+
+  useEffect(() => {
+    return () => {
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+    };
+  }, []);
+
+  function stopStreamingEffect() {
+    if (streamTimerRef.current) {
+      clearInterval(streamTimerRef.current);
+      streamTimerRef.current = null;
+    }
+    setStreamingMsgId(null);
+  }
+
+  function startStreamingReveal(msgId: string, fullText: string) {
+    stopStreamingEffect();
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (prefersReduced || fullText.length <= 40) {
+      return;
+    }
+
+    setStreamingMsgId(msgId);
+    setStreamedChars(24);
+    const step = Math.max(8, Math.ceil(fullText.length / 45));
+    streamTimerRef.current = setInterval(() => {
+      setStreamedChars((prev) => {
+        if (prev + step >= fullText.length) {
+          stopStreamingEffect();
+          return fullText.length;
+        }
+        return prev + step;
+      });
+    }, 24);
+  }
+
+  async function copyMessageBody(id: string, body: string) {
+    try {
+      await navigator.clipboard.writeText(body);
+      setCopiedId(id);
+      notify({ tone: "success", title: "Response copied" });
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      notify({ tone: "error", title: "Could not access clipboard" });
+    }
+  }
 
   async function selectConversation(conversationId: string) {
+    stopStreamingEffect();
     setError(null);
     setFailedPrompt(null);
     setConfirmClear(false);
+    setMobileHistoryOpen(false);
     setLoadingThread(true);
     setActiveConversationId(conversationId);
     try {
@@ -179,17 +311,21 @@ export function AssistantChatClient({
 
   function startNewChat() {
     abortControllerRef.current?.abort();
+    stopStreamingEffect();
     setActiveConversationId(null);
     setMessages([]);
     setError(null);
     setFailedPrompt(null);
     setConfirmClear(false);
     setLastCitations([]);
+    setMobileHistoryOpen(false);
+    setTimeout(() => composerRef.current?.focus(), 20);
   }
 
   function stopGeneration() {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    stopStreamingEffect();
     setSending(false);
     setError("Response generation was stopped before completion.");
   }
@@ -214,6 +350,7 @@ export function AssistantChatClient({
       setMessages([]);
       setConfirmClear(false);
       setLastCitations([]);
+      notify({ tone: "success", title: "Conversation cleared" });
       const convRes = await fetch("/api/assistant/conversations");
       if (convRes.ok) {
         const convJson = (await convRes.json()) as {
@@ -231,8 +368,10 @@ export function AssistantChatClient({
   async function sendMessage(text: string, isRetry = false) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    stopStreamingEffect();
     setError(null);
     setFailedPrompt(null);
+    setStageIndex(0);
     setSending(true);
 
     if (!isRetry) {
@@ -288,6 +427,7 @@ export function AssistantChatClient({
         >[],
       });
       setMessages((prev) => [...prev, assistantMsg]);
+      startStreamingReveal(assistantMsg.id, data.replyText);
 
       const convRes = await fetch("/api/assistant/conversations");
       if (convRes.ok) {
@@ -318,14 +458,79 @@ export function AssistantChatClient({
     void sendMessage(inputText);
   }
 
+  // Last user prompt to support one-click retry on assistant replies
+  const lastUserPrompt = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (m && (m.sender_type === "user" || m.sender_type === "telegram_user")) {
+        return m.body;
+      }
+    }
+    return null;
+  }, [messages]);
+
+  const historyListContent = (
+    <div className="space-y-3">
+      <div className="relative">
+        <MagnifyingGlass
+          size={14}
+          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
+        />
+        <Input
+          value={historySearch}
+          onChange={(e) => setHistorySearch(e.target.value)}
+          placeholder="Search threads..."
+          className="py-1.5 pl-8 text-xs"
+        />
+      </div>
+
+      {filteredConversations.length === 0 ? (
+        <p className="body-6 py-2 text-neutral-400">
+          {conversations.length === 0
+            ? "No saved chats yet. Start with a command."
+            : "No threads match that filter."}
+        </p>
+      ) : (
+        <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-1">
+          {filteredConversations.map((conv) => {
+            const active = conv.id === activeConversationId;
+            return (
+              <button
+                key={conv.id}
+                type="button"
+                onClick={() => void selectConversation(conv.id)}
+                className={cn(
+                  "w-full rounded-xl border p-2.5 text-left transition-colors duration-200 cursor-pointer",
+                  active
+                    ? "border-blue-500/50 bg-blue-600/15 text-white"
+                    : "border-[#313131] bg-[#272727] text-neutral-300 hover:border-[#404040] hover:text-white"
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="body-5 truncate">{conv.title}</span>
+                  <Badge tone={conv.channel === "telegram" ? "green" : "neutral"}>
+                    {formatLabel(conv.channel)}
+                  </Badge>
+                </div>
+                <p className="caption-5 mt-1 text-neutral-400">
+                  {formatISTDateTime(conv.last_message_at)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="heading-4 text-white">AI Operations Assistant</h1>
             <Badge tone="blue">{providerLabel}</Badge>
-            <Badge tone="neutral">Text Chat Only</Badge>
+            <Badge tone="neutral">Text Chat and Telegram Only</Badge>
           </div>
           <p className="body-6 text-neutral-400">
             Execute permitted studio operations, query tasks or team workload,
@@ -335,6 +540,16 @@ export function AssistantChatClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            className="lg:hidden"
+            onClick={() => setMobileHistoryOpen(true)}
+          >
+            <Clock size={15} />
+            History ({conversations.length})
+          </Button>
+
           {activeConversationId && messages.length > 0 ? (
             confirmClear ? (
               <div className="flex items-center gap-2">
@@ -374,143 +589,192 @@ export function AssistantChatClient({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-4">
-        {/* Conversation History */}
-        <Card className="space-y-3 lg:col-span-1">
-          <p className="title-4 text-white">Conversation History</p>
-          {conversations.length === 0 ? (
-            <p className="body-6 text-neutral-400">
-              No saved chats yet. Start with a command on the right.
-            </p>
-          ) : (
-            <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
-              {conversations.map((conv) => {
-                const active = conv.id === activeConversationId;
-                return (
-                  <button
-                    key={conv.id}
-                    type="button"
-                    onClick={() => void selectConversation(conv.id)}
-                    className={`w-full rounded-xl border p-2.5 text-left transition-colors duration-300 cursor-pointer ${
-                      active
-                        ? "border-blue-500/50 bg-blue-600/15 text-white"
-                        : "border-[#313131] bg-[#272727] text-neutral-300 hover:text-white"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="body-5 truncate">{conv.title}</span>
-                      <Badge
-                        tone={conv.channel === "telegram" ? "green" : "neutral"}
-                      >
-                        {formatLabel(conv.channel)}
-                      </Badge>
-                    </div>
-                    <p className="caption-5 mt-1 text-neutral-400">
-                      {formatISTDateTime(conv.last_message_at)}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        {/* Desktop Conversation History Sidebar */}
+        <Card className="hidden space-y-3 lg:col-span-1 lg:block">
+          <div className="flex items-center justify-between gap-2">
+            <p className="title-4 text-white">Conversations</p>
+            <span className="font-mono text-xs tabular-nums text-neutral-400">
+              {conversations.length}
+            </span>
+          </div>
+          {historyListContent}
         </Card>
 
-        {/* Chat Thread */}
-        <Card className="flex min-h-[560px] flex-col justify-between space-y-4 lg:col-span-3">
+        {/* Main Chat Surface */}
+        <Card className="flex min-h-[600px] flex-col justify-between space-y-4 lg:col-span-3">
           <div className="flex-1 space-y-4 overflow-y-auto pr-1">
             {loadingThread ? (
-              <div className="space-y-3">
+              <div className="space-y-3 py-2">
                 <SkeletonBlock className="h-14 w-3/4" />
-                <SkeletonBlock className="h-20 w-4/5" />
+                <SkeletonBlock className="h-24 w-4/5" />
+                <SkeletonBlock className="h-12 w-2/3" />
               </div>
             ) : messages.length === 0 ? (
-              <div className="space-y-4 py-6">
-                <div className="flex items-center gap-2 text-blue-400">
-                  <ChatText size={20} />
-                  <h2 className="title-3 text-white">
-                    Operational Text Commands
+              <div className="mx-auto max-w-2xl space-y-6 py-8">
+                <div className="space-y-2 text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-blue-500/40 bg-blue-600/15 text-blue-400">
+                    <Robot size={24} />
+                  </div>
+                  <h2 className="title-1 text-white">
+                    What can ASpread AI handle right now?
                   </h2>
+                  <p className="body-6 text-neutral-400">
+                    Every command checks your organization, role permissions,
+                    approval rules, and studio knowledge base server side before
+                    acting.
+                  </p>
                 </div>
-                <p className="body-6 text-neutral-400">
-                  Every command verifies your organization, role permissions,
-                  approval gates, and ASpread knowledge base independently on
-                  the server.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {SAMPLE_COMMANDS.map((cmd) => (
-                    <button
-                      key={cmd}
-                      type="button"
-                      onClick={() => void sendMessage(cmd)}
-                      className="caption-4 rounded-lg border border-[#313131] bg-[#272727] px-3 py-1.5 text-neutral-200 transition-colors duration-300 hover:border-blue-500/50 hover:text-white cursor-pointer"
-                    >
-                      {cmd}
-                    </button>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {SUGGESTION_GROUPS.map((group) => (
+                    <SurfaceTile key={group.label} className="space-y-2">
+                      <p className="caption-3 text-neutral-300">
+                        {group.label}
+                      </p>
+                      <div className="space-y-1.5">
+                        {group.items.map((cmd) => (
+                          <button
+                            key={cmd}
+                            type="button"
+                            onClick={() => void sendMessage(cmd)}
+                            className="body-6 flex w-full items-center justify-between gap-2 rounded-lg border border-[#313131] bg-[#1F1F1F] px-3 py-2 text-left text-neutral-200 transition-colors duration-200 hover:border-blue-500/50 hover:text-white cursor-pointer"
+                          >
+                            <span>{cmd}</span>
+                            <CaretRight
+                              size={13}
+                              className="shrink-0 text-neutral-500"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </SurfaceTile>
                   ))}
                 </div>
               </div>
             ) : (
-              messages.map((msg) => {
+              messages.map((msg, msgIdx) => {
                 const isUser =
                   msg.sender_type === "user" ||
                   msg.sender_type === "telegram_user";
                 const results = Array.isArray(msg.tool_results)
                   ? (msg.tool_results as unknown as ChatToolResultView[])
                   : [];
+                const isLastAssistant =
+                  !isUser && msgIdx === messages.length - 1;
+                const displayBody =
+                  streamingMsgId === msg.id
+                    ? msg.body.slice(0, streamedChars)
+                    : msg.body;
 
                 return (
                   <div
                     key={msg.id}
-                    className={`flex flex-col gap-2 ${
+                    className={cn(
+                      "animate-aspread-enter flex flex-col gap-2",
                       isUser ? "items-end" : "items-start"
-                    }`}
+                    )}
                   >
                     <div
-                      className={`max-w-[85%] rounded-2xl border p-3.5 ${
+                      className={cn(
+                        "max-w-[90%] rounded-2xl border p-4 sm:max-w-[82%]",
                         isUser
                           ? "border-blue-500/40 bg-blue-600/15 text-white"
-                          : "border-[#313131] bg-[#272727] text-neutral-100"
-                      }`}
+                          : "border-[#313131] bg-[#252525] text-neutral-100"
+                      )}
                     >
-                      <div className="mb-1.5 flex items-center gap-2">
-                        <span className="caption-3 text-neutral-300">
-                          {isUser
-                            ? msg.sender_type === "telegram_user"
-                              ? "Telegram User"
-                              : "You"
-                            : "ASpread AI"}
-                        </span>
-                        <span className="caption-5 text-neutral-500">
-                          {formatISTDateTime(msg.created_at)}
-                        </span>
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <span className="caption-3 text-neutral-300">
+                            {isUser
+                              ? msg.sender_type === "telegram_user"
+                                ? "Telegram User"
+                                : "You"
+                              : "ASpread AI"}
+                          </span>
+                          <span className="caption-5 text-neutral-500">
+                            {formatISTDateTime(msg.created_at)}
+                          </span>
+                        </div>
+
+                        {!isUser ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Copy assistant response"
+                              onClick={() =>
+                                void copyMessageBody(msg.id, msg.body)
+                              }
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check size={12} className="text-emerald-400" />
+                                  Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={12} />
+                                  Copy
+                                </>
+                              )}
+                            </button>
+                            {isLastAssistant && lastUserPrompt && !sending ? (
+                              <button
+                                type="button"
+                                aria-label="Retry response"
+                                onClick={() =>
+                                  void sendMessage(lastUserPrompt, true)
+                                }
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 caption-5 text-neutral-400 transition-colors duration-200 hover:bg-[#313131] hover:text-white cursor-pointer"
+                              >
+                                <ArrowClockwise size={12} />
+                                Retry
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
 
-                      <FormattedMessageBody body={msg.body} />
-
+                      {/* Structured Tool Action Pipeline Results */}
                       {results.length > 0 ? (
-                        <div className="mt-3 space-y-2 border-t border-[#313131] pt-2">
+                        <div className="mb-3 space-y-2 rounded-xl border border-[#313131] bg-[#1A1A1A] p-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="caption-4 inline-flex items-center gap-1.5 text-neutral-300">
+                              <Wrench size={13} className="text-blue-400" />
+                              Verified Action Sequence ({results.length})
+                            </span>
+                          </div>
                           {results.map((tool, idx) => {
                             const toolKey = `${msg.id}-${tool.toolName}-${idx}`;
                             const isExpanded = Boolean(expandedTools[toolKey]);
                             return (
-                              <SurfaceTile
+                              <div
                                 key={toolKey}
-                                className="space-y-1.5 bg-[#1F1F1F] px-2.5 py-2"
+                                className="rounded-lg border border-[#313131] bg-[#232323] px-2.5 py-2"
                               >
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <button
                                     type="button"
+                                    aria-expanded={isExpanded}
                                     onClick={() =>
                                       setExpandedTools((prev) => ({
                                         ...prev,
                                         [toolKey]: !prev[toolKey],
                                       }))
                                     }
-                                    className="flex items-center gap-2 text-left cursor-pointer"
+                                    className="flex items-center gap-1.5 text-left cursor-pointer"
                                   >
-                                    <Wrench
-                                      size={14}
-                                      className="text-blue-400"
-                                    />
+                                    {isExpanded ? (
+                                      <CaretDown
+                                        size={12}
+                                        className="text-neutral-400"
+                                      />
+                                    ) : (
+                                      <CaretRight
+                                        size={12}
+                                        className="text-neutral-400"
+                                      />
+                                    )}
                                     <span className="font-mono text-xs text-white">
                                       {tool.toolName}
                                     </span>
@@ -537,40 +801,74 @@ export function AssistantChatClient({
                                   </Badge>
                                 </div>
                                 {isExpanded ? (
-                                  <p className="caption-5 text-neutral-400">
+                                  <p className="caption-5 mt-1.5 border-t border-[#313131] pt-1.5 text-neutral-300">
                                     {tool.message}
                                   </p>
                                 ) : null}
-                              </SurfaceTile>
+                              </div>
                             );
                           })}
                         </div>
                       ) : null}
+
+                      <FormattedMessageBody body={displayBody} />
                     </div>
                   </div>
                 );
               })
             )}
 
+            {/* Structured Multi-Step In-Flight Progress Indicator */}
             {sending ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#313131] bg-[#272727] p-3">
-                <div className="flex items-center gap-2">
-                  <Clock size={16} className="text-blue-400 animate-pulse" />
-                  <span className="body-6 text-neutral-300">
-                    Verifying permissions and executing studio tools...
-                  </span>
+              <div className="animate-aspread-scale space-y-3 rounded-2xl border border-blue-500/30 bg-[#222222] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <ChatText size={16} className="text-blue-400 animate-pulse" />
+                    <span className="title-4 text-white">
+                      Executing Studio Workflow
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    size="sm"
+                    onClick={stopGeneration}
+                  >
+                    <StopCircle size={15} />
+                    Stop
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="danger"
-                  size="sm"
-                  onClick={stopGeneration}
-                >
-                  <StopCircle size={15} />
-                  Stop
-                </Button>
+
+                <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-5">
+                  {EXECUTION_STAGES.map((stage, idx) => {
+                    const done = idx < stageIndex;
+                    const active = idx === stageIndex;
+                    return (
+                      <div
+                        key={stage}
+                        className={cn(
+                          "flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 caption-5 transition-colors duration-300",
+                          done
+                            ? "border-emerald-800/60 bg-emerald-950/30 text-emerald-300"
+                            : active
+                              ? "border-blue-500/50 bg-blue-600/15 text-white"
+                              : "border-[#313131] bg-[#181818] text-neutral-500"
+                        )}
+                      >
+                        {done ? (
+                          <CheckCircle size={13} className="shrink-0" />
+                        ) : (
+                          <Clock size={13} className="shrink-0" />
+                        )}
+                        <span className="truncate">{stage}</span>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             ) : null}
+
+            <div ref={threadEndRef} />
           </div>
 
           {lastCitations.length > 0 ? (
@@ -588,24 +886,31 @@ export function AssistantChatClient({
           ) : null}
 
           {error ? (
-            <div className="space-y-2">
-              <InlineAlert tone="error" message={error} />
-              {failedPrompt ? (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void sendMessage(failedPrompt, true)}
-                >
-                  <ArrowClockwise size={14} />
-                  Retry Failed Message
-                </Button>
-              ) : null}
-            </div>
+            <InlineAlert
+              tone="error"
+              message={error}
+              action={
+                failedPrompt ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void sendMessage(failedPrompt, true)}
+                  >
+                    <ArrowClockwise size={14} />
+                    Retry
+                  </Button>
+                ) : null
+              }
+            />
           ) : null}
 
-          <form onSubmit={handleSubmit} className="space-y-2 pt-2">
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-2 border-t border-[#313131] pt-3"
+          >
             <Textarea
+              ref={composerRef}
               rows={2}
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
@@ -617,11 +922,26 @@ export function AssistantChatClient({
               }}
               placeholder="Type an operations command (text only)..."
               disabled={sending}
+              className="resize-none"
             />
-            <div className="flex items-center justify-between gap-2">
-              <span className="caption-5 text-neutral-500">
-                Press Enter to send · Shift+Enter for new line
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <span className="caption-5 text-neutral-500">
+                  Enter to send · Shift+Enter for new line
+                </span>
+                {inputText.length > 2500 ? (
+                  <span
+                    className={cn(
+                      "caption-5 font-mono tabular-nums",
+                      inputText.length > 3800
+                        ? "text-amber-400"
+                        : "text-neutral-400"
+                    )}
+                  >
+                    {inputText.length}/4000
+                  </span>
+                ) : null}
+              </div>
               <Button
                 type="submit"
                 variant="primary"
@@ -635,6 +955,16 @@ export function AssistantChatClient({
           </form>
         </Card>
       </div>
+
+      {/* Mobile Conversation History Drawer */}
+      <SlideOverDrawer
+        open={mobileHistoryOpen}
+        onClose={() => setMobileHistoryOpen(false)}
+        title="Conversation History"
+        subtitle="Select a saved thread or start a new chat"
+      >
+        {historyListContent}
+      </SlideOverDrawer>
     </div>
   );
 }

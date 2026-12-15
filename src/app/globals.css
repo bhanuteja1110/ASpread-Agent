@@ -9,11 +9,18 @@
   --bg-canvas: #181818;
   --bg-surface: #1f1f1f;
   --bg-elevated: #272727;
+  --bg-hover: #2c2c2c;
   --border-subtle: #313131;
+  --border-strong: #404040;
   --text-primary: #ffffff;
   --text-secondary: #a3a3a3;
+  --text-muted: #737373;
   --accent-blue: #3b82f6;
   --accent-blue-soft: rgba(59, 130, 246, 0.14);
+  --ease-weighted: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 200ms;
+  --duration-base: 300ms;
+  --duration-layout: 500ms;
 }
 
 * {
@@ -28,6 +35,26 @@ body {
   font-style: normal;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
+}
+
+/* Custom subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #313131;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #404040;
 }
 
 /* Named Typography Scale (Tailwind default steps, no arbitrary sizes, no italics) */
@@ -35,6 +62,7 @@ body {
   font-size: 3.75rem;
   line-height: 1;
   font-weight: 600;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -42,6 +70,7 @@ body {
   font-size: 3rem;
   line-height: 1;
   font-weight: 600;
+  letter-spacing: -0.025em;
   text-wrap: balance;
 }
 
@@ -49,6 +78,7 @@ body {
   font-size: 2.25rem;
   line-height: 2.5rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -56,6 +86,7 @@ body {
   font-size: 1.875rem;
   line-height: 2.25rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
   text-wrap: balance;
 }
 
@@ -63,6 +94,7 @@ body {
   font-size: 1.5rem;
   line-height: 2rem;
   font-weight: 600;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
@@ -70,6 +102,7 @@ body {
   font-size: 1.25rem;
   line-height: 1.75rem;
   font-weight: 600;
+  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
@@ -77,6 +110,7 @@ body {
   font-size: 1.25rem;
   line-height: 1.75rem;
   font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 .title-2 {
@@ -199,6 +233,72 @@ body {
   font-weight: 400;
 }
 
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Motion Primitives (transform & opacity only, weighted deceleration) */
+@keyframes aspreadEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes aspreadScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes aspreadSlideLeft {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes aspreadShimmer {
+  0% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0.45;
+  }
+}
+
+.animate-aspread-enter {
+  animation: aspreadEnter 360ms var(--ease-weighted) both;
+}
+
+.animate-aspread-scale {
+  animation: aspreadScaleIn 280ms var(--ease-weighted) both;
+}
+
+.animate-aspread-drawer {
+  animation: aspreadSlideLeft 320ms var(--ease-weighted) both;
+}
+
+.animate-aspread-shimmer {
+  animation: aspreadShimmer 1600ms var(--ease-weighted) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -206,5 +306,6 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

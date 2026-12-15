@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  CaretDown,
+  CaretRight,
   CheckCircle,
   Clock,
   Lightning,
@@ -18,8 +20,11 @@ import {
   Card,
   EmptyState,
   InlineAlert,
+  SegmentedTabs,
   SurfaceTile,
+  Switch,
 } from "@/components/ui/primitives";
+import { useToast } from "@/components/ui/overlays";
 
 const RUNNABLE_WORKFLOWS = new Set([
   "SAI-04-Reminder-Engine",
@@ -39,17 +44,36 @@ export function AutomationsClient({
   n8nConfigured: boolean;
 }) {
   const router = useRouter();
+  const { notify } = useToast();
   const [configs, setConfigs] = useState(initialConfigs);
+  const [runFilter, setRunFilter] = useState<"all" | "success" | "failed">(
+    "all"
+  );
+  const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [busyCode, setBusyCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const failedRuns = initialRuns.filter((r) => r.status === "failed");
+  const failedRuns = useMemo(
+    () => initialRuns.filter((r) => r.status === "failed"),
+    [initialRuns]
+  );
+
+  const filteredRuns = useMemo(() => {
+    if (runFilter === "all") return initialRuns;
+    return initialRuns.filter((r) => r.status === runFilter);
+  }, [initialRuns, runFilter]);
 
   async function toggleWorkflow(workflowCode: string, nextEnabled: boolean) {
     setError(null);
     setNotice(null);
     setBusyCode(workflowCode);
+    const snapshot = configs;
+    setConfigs((prev) =>
+      prev.map((c) =>
+        c.workflow_code === workflowCode ? { ...c, is_enabled: nextEnabled } : c
+      )
+    );
     try {
       const res = await fetch("/api/automations", {
         method: "PATCH",
@@ -61,15 +85,21 @@ export function AutomationsClient({
         error?: string;
       };
       if (!res.ok || !data.config) {
+        setConfigs(snapshot);
         setError(data.error ?? "Could not update workflow setting.");
+        notify({
+          tone: "error",
+          title: "Workflow toggle failed",
+          description: data.error,
+        });
         return;
       }
       setConfigs((prev) =>
         prev.map((c) => (c.workflow_code === workflowCode ? data.config! : c))
       );
-      setNotice(
-        `${workflowCode} ${nextEnabled ? "enabled" : "disabled"}.`
-      );
+      const msg = `${workflowCode} ${nextEnabled ? "enabled" : "paused"}.`;
+      setNotice(msg);
+      notify({ tone: "success", title: msg });
       router.refresh();
     } finally {
       setBusyCode(null);
@@ -89,17 +119,26 @@ export function AutomationsClient({
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok) {
         setError(data.error ?? "Manual workflow run failed.");
+        notify({
+          tone: "error",
+          title: "Execution failed",
+          description: data.error,
+        });
         return;
       }
-      setNotice(`${workflowCode} executed and logged.`);
+      const msg = `${workflowCode} executed and logged.`;
+      setNotice(msg);
+      notify({ tone: "success", title: "Workflow ran cleanly", description: msg });
       router.refresh();
     } finally {
       setBusyCode(null);
     }
   }
 
+  const enabledCount = configs.filter((c) => c.is_enabled).length;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -107,10 +146,16 @@ export function AutomationsClient({
             <Badge tone={n8nConfigured ? "green" : "amber"}>
               {n8nConfigured ? "HMAC Secret Active" : "n8n Secret Unset"}
             </Badge>
+            <Badge tone="neutral">
+              Active:{" "}
+              <span className="font-mono">
+                {enabledCount}/{configs.length}
+              </span>
+            </Badge>
           </div>
           <p className="body-6 text-neutral-400">
-            Manage SAI workflow schedules, enable or pause triggers, and inspect
-            execution history in IST.
+            Manage SAI workflow schedules, toggle webhook controls, run checks
+            manually, and inspect execution payloads in IST.
           </p>
         </div>
       </div>
@@ -136,59 +181,74 @@ export function AutomationsClient({
 
       <div className="grid gap-4 md:grid-cols-2">
         {configs.map((wf) => (
-          <Card key={wf.id} className="space-y-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-blue-400">
-                    {wf.workflow_code}
-                  </span>
-                  <Badge tone="neutral">{formatLabel(wf.trigger_type)}</Badge>
+          <Card
+            key={wf.id}
+            interactive
+            className="flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-blue-400">
+                      {wf.workflow_code}
+                    </span>
+                    <Badge tone="neutral">{formatLabel(wf.trigger_type)}</Badge>
+                  </div>
+                  <h2 className="title-3 text-white">{wf.name}</h2>
                 </div>
-                <h2 className="title-3 text-white">{wf.name}</h2>
+
+                {canManage ? (
+                  <div className="flex items-center gap-2">
+                    <span className="caption-5 text-neutral-400">
+                      {wf.is_enabled ? "Enabled" : "Paused"}
+                    </span>
+                    <Switch
+                      checked={wf.is_enabled}
+                      disabled={busyCode === wf.workflow_code}
+                      ariaLabel={`Toggle ${wf.workflow_code}`}
+                      onCheckedChange={(next) =>
+                        void toggleWorkflow(wf.workflow_code, next)
+                      }
+                    />
+                  </div>
+                ) : (
+                  <Badge tone={wf.is_enabled ? "green" : "amber"}>
+                    {wf.is_enabled ? "Enabled" : "Paused"}
+                  </Badge>
+                )}
               </div>
-              <Badge tone={wf.is_enabled ? "green" : "amber"}>
-                {wf.is_enabled ? "Enabled" : "Paused"}
-              </Badge>
+
+              <p className="body-6 text-neutral-400">{wf.description}</p>
             </div>
 
-            <p className="body-6 text-neutral-400">{wf.description}</p>
+            <div className="space-y-2.5">
+              <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="caption-4 text-neutral-300">
+                    {wf.schedule_label}
+                  </p>
+                  <p className="caption-5 text-neutral-500">
+                    Last run: {formatISTDateTime(wf.last_run_at)}
+                  </p>
+                </div>
+                {wf.last_status ? (
+                  <Badge
+                    tone={
+                      wf.last_status === "success"
+                        ? "green"
+                        : wf.last_status === "failed"
+                          ? "red"
+                          : "amber"
+                    }
+                  >
+                    {formatLabel(wf.last_status)}
+                  </Badge>
+                ) : null}
+              </SurfaceTile>
 
-            <SurfaceTile className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <p className="caption-4 text-neutral-300">{wf.schedule_label}</p>
-                <p className="caption-5 text-neutral-500">
-                  Last run: {formatISTDateTime(wf.last_run_at)}
-                </p>
-              </div>
-              {wf.last_status ? (
-                <Badge
-                  tone={
-                    wf.last_status === "success"
-                      ? "green"
-                      : wf.last_status === "failed"
-                        ? "red"
-                        : "amber"
-                  }
-                >
-                  {formatLabel(wf.last_status)}
-                </Badge>
-              ) : null}
-            </SurfaceTile>
-
-            {canManage ? (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  size="sm"
-                  variant={wf.is_enabled ? "secondary" : "primary"}
-                  disabled={busyCode === wf.workflow_code}
-                  onClick={() =>
-                    void toggleWorkflow(wf.workflow_code, !wf.is_enabled)
-                  }
-                >
-                  {wf.is_enabled ? "Pause Workflow" : "Enable Workflow"}
-                </Button>
-                {RUNNABLE_WORKFLOWS.has(wf.workflow_code) ? (
+              {canManage && RUNNABLE_WORKFLOWS.has(wf.workflow_code) ? (
+                <div className="flex items-center justify-end pt-1">
                   <Button
                     size="sm"
                     variant="accent"
@@ -196,65 +256,119 @@ export function AutomationsClient({
                     onClick={() => void runWorkflowNow(wf.workflow_code)}
                   >
                     <Play size={14} />
-                    Run Check Now
+                    {busyCode === wf.workflow_code
+                      ? "Running..."
+                      : wf.last_status === "failed"
+                        ? "Retry Check"
+                        : "Run Check Now"}
                   </Button>
-                ) : null}
-              </div>
-            ) : null}
+                </div>
+              ) : null}
+            </div>
           </Card>
         ))}
       </div>
 
       <Card className="space-y-4">
-        <div className="flex items-center gap-2">
-          <Lightning size={18} className="text-blue-400" />
-          <h2 className="title-3 text-white">Recent Execution History</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Lightning size={18} className="text-blue-400" />
+            <h2 className="title-3 text-white">Recent Execution History</h2>
+          </div>
+          <SegmentedTabs<"all" | "success" | "failed">
+            value={runFilter}
+            onChange={setRunFilter}
+            items={[
+              { value: "all", label: "All", count: initialRuns.length },
+              {
+                value: "success",
+                label: "Success",
+                count: initialRuns.filter((r) => r.status === "success").length,
+              },
+              {
+                value: "failed",
+                label: "Failed",
+                count: failedRuns.length,
+              },
+            ]}
+          />
         </div>
 
-        {initialRuns.length === 0 ? (
+        {filteredRuns.length === 0 ? (
           <EmptyState
             icon={<Clock size={20} />}
-            title="No automation runs recorded"
+            title="No matching automation runs"
             description="Import the SAI workflows into n8n or trigger a manual check above to see execution records here."
           />
         ) : (
           <div className="space-y-2">
-            {initialRuns.map((run) => (
-              <SurfaceTile
-                key={run.id}
-                className="flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-mono text-xs text-white">
-                      {run.workflow_code}
-                    </span>
-                    <Badge tone="neutral">{run.trigger_source}</Badge>
-                  </div>
-                  <p className="caption-5 text-neutral-400">
-                    {formatISTDateTime(run.created_at)}
-                    {run.error_message ? ` · Error: ${run.error_message}` : ""}
-                  </p>
-                </div>
+            {filteredRuns.map((run) => {
+              const expanded = expandedRunId === run.id;
+              return (
+                <SurfaceTile key={run.id} className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedRunId(expanded ? null : run.id)
+                      }
+                      className="flex min-w-0 items-center gap-2 text-left cursor-pointer"
+                    >
+                      {expanded ? (
+                        <CaretDown size={13} className="text-neutral-400" />
+                      ) : (
+                        <CaretRight size={13} className="text-neutral-400" />
+                      )}
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs text-white">
+                            {run.workflow_code}
+                          </span>
+                          <Badge tone="neutral">{run.trigger_source}</Badge>
+                        </div>
+                        <p className="caption-5 text-neutral-400">
+                          {formatISTDateTime(run.created_at)}
+                          {run.error_message
+                            ? ` · Error: ${run.error_message}`
+                            : ""}
+                        </p>
+                      </div>
+                    </button>
 
-                <Badge
-                  tone={
-                    run.status === "success"
-                      ? "green"
-                      : run.status === "failed"
-                        ? "red"
-                        : "amber"
-                  }
-                >
-                  {run.status === "success" ? (
-                    <CheckCircle size={12} />
-                  ) : run.status === "failed" ? (
-                    <Warning size={12} />
+                    <Badge
+                      tone={
+                        run.status === "success"
+                          ? "green"
+                          : run.status === "failed"
+                            ? "red"
+                            : "amber"
+                      }
+                    >
+                      {run.status === "success" ? (
+                        <CheckCircle size={12} />
+                      ) : run.status === "failed" ? (
+                        <Warning size={12} />
+                      ) : null}
+                      {formatLabel(run.status)}
+                    </Badge>
+                  </div>
+
+                  {expanded ? (
+                    <pre className="overflow-x-auto rounded-lg border border-[#313131] bg-[#181818] p-2.5 font-mono text-xs text-neutral-300">
+                      {JSON.stringify(
+                        {
+                          idempotencyKey: run.idempotency_key,
+                          summary: run.summary,
+                          error: run.error_message,
+                        },
+                        null,
+                        2
+                      )}
+                    </pre>
                   ) : null}
-                  {formatLabel(run.status)}
-                </Badge>
-              </SurfaceTile>
-            ))}
+                </SurfaceTile>
+              );
+            })}
           </div>
         )}
       </Card>
