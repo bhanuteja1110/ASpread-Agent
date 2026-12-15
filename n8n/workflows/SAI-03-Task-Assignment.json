@@ -1,0 +1,83 @@
+{
+  "name": "SAI-03-Task-Assignment",
+  "active": false,
+  "tags": [{ "name": "aspread-ai" }, { "name": "whatsapp" }],
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "SAI-08-Error-Handler"
+  },
+  "nodes": [
+    {
+      "id": "sai03-webhook",
+      "name": "Task Assignment Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sai-03-task-assignment",
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "sai03-sign",
+      "name": "Sign Assignment Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst body = $input.first().json.body || $input.first().json;\nif (!body.assigneeUserId || !body.taskTitle) { throw new Error('assigneeUserId and taskTitle are required'); }\nconst envelope = {\n  organizationId: body.organizationId || process.env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-03-Task-Assignment',\n  triggerSource: 'n8n-webhook',\n  actorUserId: body.actorUserId,\n  eventType: 'task_assignment_notify',\n  payload: {\n    assigneeUserId: body.assigneeUserId,\n    taskTitle: body.taskTitle\n  }\n};\nconst rawBody = JSON.stringify(envelope);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = process.env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = body.idempotencyKey || crypto.randomUUID();\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
+      }
+    },
+    {
+      "id": "sai03-http",
+      "name": "Dispatch via ASpread Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ASPREAD_APP_URL}}/api/internal/n8n/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-aspread-timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "x-aspread-signature", "value": "={{$json.sig}}" },
+            { "name": "x-idempotency-key", "value": "={{$json.idempotencyKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.rawBody}}"
+      }
+    },
+    {
+      "id": "sai03-reply",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1020, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}"
+      }
+    }
+  ],
+  "connections": {
+    "Task Assignment Webhook": {
+      "main": [[{ "node": "Sign Assignment Notification", "type": "main", "index": 0 }]]
+    },
+    "Sign Assignment Notification": {
+      "main": [[{ "node": "Dispatch via ASpread Backend", "type": "main", "index": 0 }]]
+    },
+    "Dispatch via ASpread Backend": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  }
+}

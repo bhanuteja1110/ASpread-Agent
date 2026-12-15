@@ -1,0 +1,69 @@
+{
+  "name": "SAI-05-Progress-Tracking",
+  "active": false,
+  "tags": [{ "name": "aspread-ai" }, { "name": "monitoring" }],
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "SAI-08-Error-Handler"
+  },
+  "nodes": [
+    {
+      "id": "sai05-cron",
+      "name": "Every 2 Hours Studio Hours IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 10,12,14,16,18,20 * * 1-6" }]
+        }
+      }
+    },
+    {
+      "id": "sai05-sign",
+      "name": "Sign Progress Scan Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst rawBody = JSON.stringify({\n  organizationId: process.env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-05-Progress-Tracking',\n  triggerSource: 'n8n-cron'\n});\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = process.env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = `sai05-${new Date().toISOString().slice(0, 13)}`;\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
+      }
+    },
+    {
+      "id": "sai05-http",
+      "name": "Scan Overdue and Blockers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ASPREAD_APP_URL}}/api/internal/n8n/progress",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-aspread-timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "x-aspread-signature", "value": "={{$json.sig}}" },
+            { "name": "x-idempotency-key", "value": "={{$json.idempotencyKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.rawBody}}"
+      }
+    }
+  ],
+  "connections": {
+    "Every 2 Hours Studio Hours IST": {
+      "main": [[{ "node": "Sign Progress Scan Request", "type": "main", "index": 0 }]]
+    },
+    "Sign Progress Scan Request": {
+      "main": [[{ "node": "Scan Overdue and Blockers", "type": "main", "index": 0 }]]
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "name": "SAI-07-Client-Enquiry",
+  "active": false,
+  "tags": [{ "name": "aspread-ai" }, { "name": "clients" }],
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "SAI-08-Error-Handler"
+  },
+  "nodes": [
+    {
+      "id": "sai07-webhook",
+      "name": "Website Enquiry Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sai-07-client-enquiry",
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "sai07-sign",
+      "name": "Validate & Sign Lead Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst body = $input.first().json.body || $input.first().json;\nif (!body.companyName || !body.contactName || !body.requirements) {\n  throw new Error('companyName, contactName, and requirements are required');\n}\nconst envelope = {\n  organizationId: body.organizationId || process.env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-07-Client-Enquiry',\n  triggerSource: 'n8n-webhook',\n  eventType: 'client_enquiry',\n  payload: {\n    companyName: body.companyName,\n    contactName: body.contactName,\n    contactEmail: body.contactEmail || null,\n    contactPhone: body.contactPhone || null,\n    requirements: body.requirements,\n    source: body.source || 'website'\n  }\n};\nconst rawBody = JSON.stringify(envelope);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = process.env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = body.idempotencyKey || crypto.createHash('sha256').update(rawBody).digest('hex').slice(0, 24);\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
+      }
+    },
+    {
+      "id": "sai07-http",
+      "name": "Create Lead in ASpread Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ASPREAD_APP_URL}}/api/internal/n8n/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-aspread-timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "x-aspread-signature", "value": "={{$json.sig}}" },
+            { "name": "x-idempotency-key", "value": "={{$json.idempotencyKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.rawBody}}"
+      }
+    },
+    {
+      "id": "sai07-reply",
+      "name": "Respond to Form",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1020, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}"
+      }
+    }
+  ],
+  "connections": {
+    "Website Enquiry Webhook": {
+      "main": [[{ "node": "Validate & Sign Lead Payload", "type": "main", "index": 0 }]]
+    },
+    "Validate & Sign Lead Payload": {
+      "main": [[{ "node": "Create Lead in ASpread Backend", "type": "main", "index": 0 }]]
+    },
+    "Create Lead in ASpread Backend": {
+      "main": [[{ "node": "Respond to Form", "type": "main", "index": 0 }]]
+    }
+  }
+}

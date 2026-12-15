@@ -1,0 +1,64 @@
+{
+  "name": "SAI-08-Error-Handler",
+  "active": false,
+  "tags": [{ "name": "aspread-ai" }, { "name": "error-handler" }],
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  },
+  "nodes": [
+    {
+      "id": "sai08-error",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "parameters": {}
+    },
+    {
+      "id": "sai08-sign",
+      "name": "Format & Sign Error Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [500, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst errData = $input.first().json;\nconst envelope = {\n  organizationId: process.env.ASPREAD_ORGANIZATION_ID,\n  workflowCode: 'SAI-08-Error-Handler',\n  triggerSource: 'n8n-error-trigger',\n  eventType: 'error_report',\n  payload: {\n    failedWorkflow: errData.workflow?.name || 'unknown',\n    executionId: errData.execution?.id || 'unknown',\n    errorMessage: errData.execution?.error?.message || 'Unknown n8n error'\n  }\n};\nconst rawBody = JSON.stringify(envelope);\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst secret = process.env.N8N_INTERNAL_WEBHOOK_SECRET || '';\nconst sig = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\nconst idempotencyKey = `err-${envelope.payload.executionId}-${timestamp}`;\nreturn [{ json: { rawBody, timestamp, sig, idempotencyKey } }];"
+      }
+    },
+    {
+      "id": "sai08-http",
+      "name": "Record Error in ASpread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ASPREAD_APP_URL}}/api/internal/n8n/events",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-aspread-timestamp", "value": "={{$json.timestamp}}" },
+            { "name": "x-aspread-signature", "value": "={{$json.sig}}" },
+            { "name": "x-idempotency-key", "value": "={{$json.idempotencyKey}}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{$json.rawBody}}"
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [[{ "node": "Format & Sign Error Report", "type": "main", "index": 0 }]]
+    },
+    "Format & Sign Error Report": {
+      "main": [[{ "node": "Record Error in ASpread", "type": "main", "index": 0 }]]
+    }
+  }
+}
