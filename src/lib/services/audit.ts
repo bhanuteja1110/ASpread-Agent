@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 export interface ActionLogInput {
   organizationId: string;
   actorUserId?: string | null;
-  actorChannel: "web" | "ai_assistant" | "whatsapp" | "n8n" | "system";
+  actorChannel: "web" | "ai_assistant" | "telegram" | "n8n" | "system";
   actionName: string;
   entityType?: string | null;
   entityId?: string | null;

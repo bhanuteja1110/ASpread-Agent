@@ -7,7 +7,7 @@ import { recordActionLog } from "@/lib/services/audit";
 import { createLead } from "@/lib/services/leads";
 import { generateOperationalReport } from "@/lib/services/reports";
 import { createTask } from "@/lib/services/tasks";
-import { sendWhatsAppMessage } from "@/lib/whatsapp/client";
+import { sendTelegramMessage } from "@/lib/telegram/client";
 
 export const n8nEventBodySchema = z.object({
   organizationId: uuidSchema,
@@ -18,7 +18,7 @@ export const n8nEventBodySchema = z.object({
     "task_create",
     "task_assignment_notify",
     "client_enquiry",
-    "whatsapp_incoming_event",
+    "telegram_incoming_event",
     "error_report",
   ]),
   payload: z.record(z.string(), z.unknown()).default({}),
@@ -205,10 +205,9 @@ export async function processN8nEvent(
     } else if (input.eventType === "task_assignment_notify") {
       const targetUserId = z.string().uuid().parse(input.payload.assigneeUserId);
       const taskTitle = z.string().min(1).parse(input.payload.taskTitle);
-      const sendRes = await sendWhatsAppMessage(db, {
+      const sendRes = await sendTelegramMessage(db, {
         organizationId: input.organizationId,
         recipientUserId: targetUserId,
-        messageType: "text",
         body: `Task Assigned: ${taskTitle}. Check ASpread AI for deadline and project notes.`,
         actorUserId: actor.userId,
         actorChannel: "n8n",
@@ -231,12 +230,12 @@ export async function processN8nEvent(
         "n8n"
       );
       summary = { leadId: lead.id, companyName: lead.company_name };
-    } else if (input.eventType === "whatsapp_incoming_event") {
+    } else if (input.eventType === "telegram_incoming_event") {
       await recordActionLog(db, {
         organizationId: input.organizationId,
         actorUserId: actor.userId,
         actorChannel: "n8n",
-        actionName: "n8n.whatsapp_routed",
+        actionName: "n8n.telegram_routed",
         status: "success",
         inputSummary: input.payload,
         idempotencyKey: scopedKey,
@@ -322,13 +321,11 @@ export async function runDueRemindersBatch(
   const rows = dueReminders ?? [];
 
   for (const rem of rows) {
-    if (rem.channel === "whatsapp") {
-      const dispatch = await sendWhatsAppMessage(db, {
+    if (rem.channel === "telegram") {
+      const dispatch = await sendTelegramMessage(db, {
         organizationId,
         recipientUserId: rem.target_user_id as string,
-        messageType: "text",
         body: rem.message as string,
-        templateName: "aspread_task_notification",
         actorChannel: "n8n",
       });
       await db
@@ -403,16 +400,14 @@ export async function runProgressCheckBatch(
     const ownerActor = await resolveN8nActor(db, organizationId);
     if (ownerActor) {
       const alertText = `ASpread Progress Alert: ${overdueTasks.length} overdue task(s) and ${blockedTasks.length} blocked task(s) need attention.`;
-      const waResult = await sendWhatsAppMessage(db, {
+      const tgResult = await sendTelegramMessage(db, {
         organizationId,
         recipientUserId: ownerActor.userId,
-        messageType: "text",
         body: alertText,
-        templateName: "aspread_task_notification",
         actorUserId: ownerActor.userId,
         actorChannel: "n8n",
       });
-      if (!waResult.ok) {
+      if (!tgResult.ok) {
         await db.from("notification_logs").insert({
           organization_id: organizationId,
           recipient_user_id: ownerActor.userId,
@@ -471,16 +466,14 @@ export async function runDailyReportBatch(
 
   const report = await generateOperationalReport(db, actor, "daily", "n8n");
   const digestText = report.summary_markdown.slice(0, 800);
-  const waResult = await sendWhatsAppMessage(db, {
+  const tgResult = await sendTelegramMessage(db, {
     organizationId,
     recipientUserId: actor.userId,
-    messageType: "text",
     body: digestText,
-    templateName: "aspread_daily_report",
     actorUserId: actor.userId,
     actorChannel: "n8n",
   });
-  if (!waResult.ok) {
+  if (!tgResult.ok) {
     await db.from("notification_logs").insert({
       organization_id: organizationId,
       recipient_user_id: actor.userId,
@@ -500,7 +493,7 @@ export async function runDailyReportBatch(
     idempotencyKey,
     summary: {
       reportId: report.id,
-      ownerNotifiedViaWhatsApp: waResult.ok,
+      ownerNotifiedViaTelegram: tgResult.ok,
       ...report.metrics,
     },
   });

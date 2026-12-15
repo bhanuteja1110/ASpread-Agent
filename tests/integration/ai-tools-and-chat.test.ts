@@ -60,6 +60,17 @@ class MockTableQuery {
     return this;
   }
 
+  ilike(col: string, val: string) {
+    const target = val.toLowerCase();
+    this.filters.push((r) => String(r[col] ?? "").toLowerCase() === target);
+    return this;
+  }
+
+  is(col: string, val: unknown) {
+    this.filters.push((r) => (r[col] ?? null) === val);
+    return this;
+  }
+
   in(col: string, vals: unknown[]) {
     this.filters.push((r) => vals.includes(r[col]));
     return this;
@@ -171,12 +182,13 @@ function createStudioStore() {
     tasks: [] as Array<Record<string, unknown>>,
     task_assignees: [] as Array<Record<string, unknown>>,
     client_leads: [] as Array<Record<string, unknown>>,
-    whatsapp_contacts: [
+    telegram_contacts: [
       {
         id: "66666666-6666-4666-8666-666666666666",
         organization_id: ORG_ID,
         user_id: KIRAN_ID,
-        phone_e164: "+919876543211",
+        telegram_chat_id: "555123456",
+        telegram_username: "kiran_rao",
         display_name: "Kiran Rao",
         is_verified: true,
         opted_in: true,

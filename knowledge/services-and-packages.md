@@ -13,7 +13,7 @@
    - **Standard Inclusions**: Core screen design, reusable component states (hover, active, focus, loading, empty, error), developer handoff documentation.
    - **Optional Extras**: Brand identity creation from scratch, motion prototyping, user research testing sessions.
 3. **AI & Business Workflow Automation**
-   - Internal AI operations assistants, tool-calling integrations, n8n workflow orchestration, and WhatsApp Business Cloud API integrations.
+   - Internal AI operations assistants, tool-calling integrations, n8n workflow orchestration, and Telegram Bot API integrations.
    - **Standard Inclusions**: Authenticated backend boundaries, webhook signature verification, audit logging, and operational documentation.
    - **Optional Extras**: Custom LLM fine-tuning, external SaaS connector licensing, dedicated infrastructure provisioning.
 

@@ -5,13 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   CheckCircle,
   PaperPlaneTilt,
+  TelegramLogo,
   UserPlus,
   UsersThree,
-  WhatsappLogo,
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
 import { formatLabel } from "@/lib/utils";
-import type { Invitation, MemberRole, WhatsAppContact } from "@/lib/domain/types";
+import type { Invitation, MemberRole, TelegramContact } from "@/lib/domain/types";
 import {
   Badge,
   Button,
@@ -32,7 +32,7 @@ export interface TeamMemberView {
   role: MemberRole;
   isActive: boolean;
   openTasks: number;
-  whatsappContact: WhatsAppContact | null;
+  telegramContact: TelegramContact | null;
 }
 
 export function TeamClient({
@@ -40,13 +40,13 @@ export function TeamClient({
   initialInvitations,
   canManageTeam,
   canManageRoles,
-  whatsappMockMode,
+  telegramMockMode,
 }: {
   initialMembers: TeamMemberView[];
   initialInvitations: Invitation[];
   canManageTeam: boolean;
   canManageRoles: boolean;
-  whatsappMockMode: boolean;
+  telegramMockMode: boolean;
 }) {
   const router = useRouter();
   const [members, setMembers] = useState(initialMembers);
@@ -64,10 +64,11 @@ export function TeamClient({
     null
   );
 
-  const [waMemberId, setWaMemberId] = useState(initialMembers[0]?.userId ?? "");
-  const [waPhone, setWaPhone] = useState("");
-  const [waMessage, setWaMessage] = useState(
-    "Hello from ASpread AI! Your WhatsApp operations channel is connected."
+  const [tgMemberId, setTgMemberId] = useState(initialMembers[0]?.userId ?? "");
+  const [tgChatId, setTgChatId] = useState("");
+  const [tgUsername, setTgUsername] = useState("");
+  const [tgMessage, setTgMessage] = useState(
+    "Hello from ASpread AI! Your Telegram operations channel is connected."
   );
 
   const [busy, setBusy] = useState(false);
@@ -152,63 +153,66 @@ export function TeamClient({
     router.refresh();
   }
 
-  async function handleRegisterAndVerifyWhatsApp(event: FormEvent) {
+  async function handleRegisterAndVerifyTelegram(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setNotice(null);
-    const member = members.find((m) => m.userId === waMemberId);
+    const member = members.find((m) => m.userId === tgMemberId);
     if (!member) {
       setError("Select a studio member.");
       return;
     }
+    if (!tgChatId.trim() && !tgUsername.trim()) {
+      setError("Enter a Telegram Chat ID or @username.");
+      return;
+    }
     setBusy(true);
     try {
-      const res = await fetch("/api/whatsapp/contacts", {
+      const res = await fetch("/api/telegram/contacts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           userId: member.userId,
-          phoneE164: waPhone,
+          telegramChatId: tgChatId.trim() || null,
+          telegramUsername: tgUsername.trim() || null,
           displayName: member.fullName,
           isVerified: true,
           optedIn: true,
         }),
       });
       const data = (await res.json()) as {
-        contact?: WhatsAppContact;
+        contact?: TelegramContact;
         error?: string;
       };
       if (!res.ok || !data.contact) {
-        setError(data.error ?? "Could not save WhatsApp number.");
+        setError(data.error ?? "Could not save Telegram contact.");
         return;
       }
       setMembers((prev) =>
         prev.map((m) =>
           m.userId === member.userId
-            ? { ...m, whatsappContact: data.contact!, phoneE164: data.contact!.phone_e164 }
+            ? { ...m, telegramContact: data.contact! }
             : m
         )
       );
-      setNotice(`Registered and verified WhatsApp for ${member.fullName}.`);
-      setWaPhone("");
+      setNotice(`Registered and verified Telegram for ${member.fullName}.`);
+      setTgChatId("");
+      setTgUsername("");
       router.refresh();
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleSendTestWhatsApp(userId: string) {
+  async function handleSendTestTelegram(userId: string) {
     setError(null);
     setNotice(null);
-    const res = await fetch("/api/whatsapp/send", {
+    const res = await fetch("/api/telegram/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         recipientUserId: userId,
-        messageType: "template",
-        body: waMessage,
-        templateName: "aspread_task_notification",
-        templateParams: ["ASpread Studio", waMessage],
+        body: tgMessage,
       }),
     });
     const data = (await res.json()) as {
@@ -218,13 +222,13 @@ export function TeamClient({
       error?: string;
     };
     if (!res.ok || !data.ok) {
-      setError(data.error ?? "WhatsApp test send failed.");
+      setError(data.error ?? "Telegram test send failed.");
       return;
     }
     setNotice(
       data.deliveryMode === "mock"
-        ? "Simulated WhatsApp message logged in development mock mode."
-        : "WhatsApp template message sent via Meta Cloud API."
+        ? "Simulated Telegram message logged in development mock mode."
+        : "Telegram message sent via official Bot API."
     );
     router.refresh();
   }
@@ -236,7 +240,7 @@ export function TeamClient({
           <h1 className="heading-4 text-white">Team Management</h1>
           <p className="body-6 text-neutral-400">
             Manage studio roles, invitation only onboarding, workload, and
-            verified WhatsApp employee numbers.
+            verified Telegram employee accounts.
           </p>
         </div>
 
@@ -311,7 +315,7 @@ export function TeamClient({
             </div>
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
-                WhatsApp Number (E.164, Optional)
+                Contact Number (E.164, Optional)
               </label>
               <Input
                 value={invitePhone}
@@ -356,7 +360,13 @@ export function TeamClient({
         ) : (
           <div className="space-y-3">
             {members.map((member) => {
-              const verified = Boolean(member.whatsappContact?.is_verified);
+              const contact = member.telegramContact;
+              const verified = Boolean(contact?.is_verified);
+              const contactTag = contact?.telegram_username
+                ? `@${contact.telegram_username}${contact.telegram_chat_id ? ` · ${contact.telegram_chat_id}` : " (awaiting /start)"}`
+                : contact?.telegram_chat_id
+                  ? `ID ${contact.telegram_chat_id}`
+                  : "";
               return (
                 <SurfaceTile
                   key={member.userId}
@@ -370,10 +380,10 @@ export function TeamClient({
                       </Badge>
                       <Badge tone="blue">{member.openTasks} open tasks</Badge>
                       <Badge tone={verified ? "green" : "amber"}>
-                        <WhatsappLogo size={12} />
+                        <TelegramLogo size={12} />
                         {verified
-                          ? `Verified (${member.whatsappContact?.phone_e164})`
-                          : "WhatsApp Unverified"}
+                          ? `Verified (${contactTag})`
+                          : "Telegram Unlinked"}
                       </Badge>
                     </div>
                     <p className="caption-5 text-neutral-400">
@@ -408,10 +418,10 @@ export function TeamClient({
                       <Button
                         size="sm"
                         variant="secondary"
-                        onClick={() => void handleSendTestWhatsApp(member.userId)}
+                        onClick={() => void handleSendTestTelegram(member.userId)}
                       >
                         <PaperPlaneTilt size={14} />
-                        {whatsappMockMode ? "Test WA (Mock)" : "Send WA Test"}
+                        {telegramMockMode ? "Test TG (Mock)" : "Send TG Test"}
                       </Button>
                     ) : null}
 
@@ -441,19 +451,19 @@ export function TeamClient({
         <div className="grid gap-6 lg:grid-cols-2">
           <Card className="space-y-4">
             <div className="flex items-center gap-2">
-              <WhatsappLogo size={18} className="text-emerald-400" />
+              <TelegramLogo size={18} className="text-sky-400" />
               <h2 className="title-3 text-white">
-                Register and Verify Employee WhatsApp
+                Register and Verify Employee Telegram
               </h2>
             </div>
-            <form onSubmit={handleRegisterAndVerifyWhatsApp} className="space-y-3">
+            <form onSubmit={handleRegisterAndVerifyTelegram} className="space-y-3">
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
                   Team Member
                 </label>
                 <Select
-                  value={waMemberId}
-                  onChange={(e) => setWaMemberId(e.target.value)}
+                  value={tgMemberId}
+                  onChange={(e) => setTgMemberId(e.target.value)}
                 >
                   {members.map((m) => (
                     <option key={m.userId} value={m.userId}>
@@ -462,29 +472,45 @@ export function TeamClient({
                   ))}
                 </Select>
               </div>
-              <div>
-                <label className="caption-4 mb-1 block text-neutral-300">
-                  WhatsApp Number (E.164)
-                </label>
-                <Input
-                  required
-                  value={waPhone}
-                  onChange={(e) => setWaPhone(e.target.value)}
-                  placeholder="+919876543210"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="caption-4 mb-1 block text-neutral-300">
+                    Telegram @username
+                  </label>
+                  <Input
+                    value={tgUsername}
+                    onChange={(e) => setTgUsername(e.target.value)}
+                    placeholder="@rahul_dev"
+                  />
+                </div>
+                <div>
+                  <label className="caption-4 mb-1 block text-neutral-300">
+                    Numeric Chat ID (Optional if @username given)
+                  </label>
+                  <Input
+                    value={tgChatId}
+                    onChange={(e) => setTgChatId(e.target.value)}
+                    placeholder="123456789"
+                  />
+                </div>
               </div>
+              <p className="caption-5 text-neutral-400">
+                If you save only a Telegram @username, the employee simply sends{" "}
+                <span className="font-mono text-white">/start</span> to your bot
+                once to link their numeric chat_id automatically.
+              </p>
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
                   Test Notification Preview
                 </label>
                 <Input
-                  value={waMessage}
-                  onChange={(e) => setWaMessage(e.target.value)}
+                  value={tgMessage}
+                  onChange={(e) => setTgMessage(e.target.value)}
                 />
               </div>
               <Button type="submit" variant="primary" size="sm" disabled={busy}>
                 <CheckCircle size={15} />
-                Verify and Save WhatsApp Number
+                Verify and Save Telegram Contact
               </Button>
             </form>
           </Card>

@@ -26,7 +26,7 @@ export type LeadStatus =
   | "won"
   | "lost";
 
-export type LeadSource = "website" | "whatsapp" | "referral" | "manual";
+export type LeadSource = "website" | "telegram" | "referral" | "manual";
 
 export type ApprovalActionType =
   | "quotation"
@@ -40,7 +40,7 @@ export type ApprovalStatus = "pending" | "approved" | "rejected" | "expired";
 
 export type ReminderStatus = "scheduled" | "sent" | "failed" | "cancelled";
 
-export type NotificationChannel = "whatsapp" | "in_app";
+export type NotificationChannel = "telegram" | "in_app";
 
 export type NotificationStatus =
   | "queued"
@@ -64,7 +64,7 @@ export type AIToolName =
   | "schedule_reminder"
   | "create_lead"
   | "get_leads"
-  | "send_whatsapp"
+  | "send_telegram"
   | "generate_report"
   | "request_approval"
   | "search_knowledge";
@@ -80,7 +80,7 @@ export type PermissionKey =
   | "roles:manage"
   | "clients:read"
   | "clients:write"
-  | "whatsapp:send"
+  | "telegram:send"
   | "reminders:schedule"
   | "reports:generate"
   | "automations:manage"
@@ -220,12 +220,12 @@ export interface ClientLead {
   updated_at: string;
 }
 
-export interface WhatsAppContact {
+export interface TelegramContact {
   id: string;
   organization_id: string;
   user_id: string | null;
-  phone_e164: string;
-  wa_id: string | null;
+  telegram_chat_id: string | null;
+  telegram_username: string | null;
   display_name: string;
   is_verified: boolean;
   verified_at: string | null;
@@ -238,9 +238,9 @@ export interface WhatsAppContact {
 export interface Conversation {
   id: string;
   organization_id: string;
-  channel: "web" | "whatsapp";
+  channel: "web" | "telegram";
   user_id: string | null;
-  whatsapp_contact_id: string | null;
+  telegram_contact_id: string | null;
   title: string;
   last_message_at: string;
   created_at: string;
@@ -251,7 +251,7 @@ export interface Message {
   id: string;
   organization_id: string;
   conversation_id: string;
-  sender_type: "user" | "assistant" | "system" | "whatsapp_user";
+  sender_type: "user" | "assistant" | "system" | "telegram_user";
   sender_user_id: string | null;
   body: string;
   tool_calls: Record<string, unknown>[] | null;
@@ -309,7 +309,7 @@ export interface NotificationLog {
   id: string;
   organization_id: string;
   recipient_user_id: string | null;
-  recipient_phone: string | null;
+  recipient_telegram_chat_id: string | null;
   channel: NotificationChannel;
   message_type: "text" | "template";
   template_name: string | null;
@@ -327,7 +327,7 @@ export interface ActionLog {
   id: string;
   organization_id: string;
   actor_user_id: string | null;
-  actor_channel: "web" | "ai_assistant" | "whatsapp" | "n8n" | "system";
+  actor_channel: "web" | "ai_assistant" | "telegram" | "n8n" | "system";
   action_name: string;
   entity_type: string | null;
   entity_id: string | null;
@@ -374,10 +374,8 @@ export interface BusinessSettings {
   organization_id: string;
   ai_provider: "mock" | "openai" | "anthropic" | "gemini" | "nvidia";
   ai_model: string;
-  whatsapp_enabled: boolean;
-  whatsapp_phone_number_id: string | null;
-  whatsapp_business_account_id: string | null;
-  whatsapp_default_template: string;
+  telegram_enabled: boolean;
+  telegram_bot_username: string | null;
   daily_report_time_ist: string;
   updated_by: string | null;
   created_at: string;
@@ -393,5 +391,5 @@ export interface AuthenticatedActor {
   organizationName: string;
   role: MemberRole;
   isActive: boolean;
-  channel: "web" | "whatsapp" | "n8n";
+  channel: "web" | "telegram" | "n8n";
 }

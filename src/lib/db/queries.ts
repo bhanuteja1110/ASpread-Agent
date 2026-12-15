@@ -21,7 +21,9 @@ export interface TeamWorkloadRow {
   openTasks: number;
   overdueTasks: number;
   completedTasks: number;
-  whatsappVerified: boolean;
+  telegramVerified: boolean;
+  telegramUsername: string | null;
+  telegramChatId: string | null;
   phoneE164: string | null;
 }
 
@@ -67,7 +69,7 @@ export async function getOverviewSnapshot(
     allOrgTasksRes,
     taskAssigneesRes,
     membersRes,
-    waContactsRes,
+    tgContactsRes,
     activityRes,
     approvalsRes,
     autoConfigsRes,
@@ -95,8 +97,8 @@ export async function getOverviewSnapshot(
       .select("user_id, role, is_active")
       .eq("organization_id", actor.organizationId),
     db
-      .from("whatsapp_contacts")
-      .select("user_id, phone_e164, is_verified")
+      .from("telegram_contacts")
+      .select("user_id, telegram_chat_id, telegram_username, is_verified")
       .eq("organization_id", actor.organizationId),
     isManagerUp
       ? db
@@ -179,9 +181,10 @@ export async function getOverviewSnapshot(
     job_title: string | null;
     phone_e164: string | null;
   }>;
-  const waContacts = (waContactsRes.data ?? []) as Array<{
+  const tgContacts = (tgContactsRes.data ?? []) as Array<{
     user_id: string | null;
-    phone_e164: string;
+    telegram_chat_id: string | null;
+    telegram_username: string | null;
     is_verified: boolean;
   }>;
   const recentActivity = (activityRes.data ?? []) as ActionLog[];
@@ -190,10 +193,10 @@ export async function getOverviewSnapshot(
   const autoRuns = (autoRunsRes.data ?? []) as AutomationRun[];
 
   const profileMap = new Map(profiles.map((p) => [p.id, p]));
-  const waMap = new Map(
-    waContacts
-      .filter((w) => w.user_id)
-      .map((w) => [w.user_id as string, w])
+  const tgMap = new Map(
+    tgContacts
+      .filter((t) => t.user_id)
+      .map((t) => [t.user_id as string, t])
   );
 
   const now = new Date();
@@ -221,7 +224,7 @@ export async function getOverviewSnapshot(
 
   const teamWorkload: TeamWorkloadRow[] = members.map((m) => {
     const profile = profileMap.get(m.user_id);
-    const wa = waMap.get(m.user_id);
+    const tg = tgMap.get(m.user_id);
     const memberTasks = tasks.filter((t) => t.primary_assignee_id === m.user_id);
     return {
       userId: m.user_id,
@@ -235,8 +238,10 @@ export async function getOverviewSnapshot(
         isOverdue(t.due_at, t.status, now)
       ).length,
       completedTasks: memberTasks.filter((t) => t.status === "done").length,
-      whatsappVerified: Boolean(wa?.is_verified),
-      phoneE164: wa?.phone_e164 ?? profile?.phone_e164 ?? null,
+      telegramVerified: Boolean(tg?.is_verified),
+      telegramUsername: tg?.telegram_username ?? null,
+      telegramChatId: tg?.telegram_chat_id ?? null,
+      phoneE164: profile?.phone_e164 ?? null,
     };
   });
 

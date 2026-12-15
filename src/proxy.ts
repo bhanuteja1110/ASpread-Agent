@@ -9,7 +9,7 @@ const PUBLIC_PATHS = [
   "/api/health",
   "/api/auth/bootstrap-owner",
   "/api/auth/accept-invite",
-  "/api/webhooks/whatsapp",
+  "/api/webhooks/telegram",
   "/api/internal/n8n",
 ];
 

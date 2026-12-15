@@ -206,7 +206,7 @@ export async function createTask(
   db: SupabaseClient,
   actor: AuthenticatedActor,
   rawInput: unknown,
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<{ task: Task; deduplicated: boolean }> {
   if (!hasPermission(actor.role, "tasks:assign")) {
     await recordActionLog(db, {
@@ -325,7 +325,7 @@ export async function updateTask(
   actor: AuthenticatedActor,
   taskId: string,
   rawInput: unknown,
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<Task> {
   if (!hasPermission(actor.role, "tasks:write")) {
     throw new AuthError("Permission denied to update tasks", 403);

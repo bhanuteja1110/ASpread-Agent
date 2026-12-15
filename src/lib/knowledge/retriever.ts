@@ -158,7 +158,7 @@ export function searchKnowledge(
 }
 
 export function shouldAutoRetrieveKnowledge(message: string): boolean {
-  return /\b(package|packages|pricing|price|cost|quote|quotation|service|services|inclusions|optional|extras|policy|policies|terms|brand|timezone|ist|whatsapp|window|template|approval|case stud|company|aspread|faq|onboard|invite|role|roles)\b/i.test(
+  return /\b(package|packages|pricing|price|cost|quote|quotation|service|services|inclusions|optional|extras|policy|policies|terms|brand|timezone|ist|telegram|approval|case stud|company|aspread|faq|onboard|invite|role|roles)\b/i.test(
     message
   );
 }

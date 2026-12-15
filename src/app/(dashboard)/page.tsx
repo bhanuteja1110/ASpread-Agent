@@ -166,7 +166,7 @@ export default async function OverviewPage() {
             <EmptyState
               icon={<UsersThree size={20} />}
               title="No active members yet"
-              description="Invite team members from the Team page to start assigning tasks and verifying WhatsApp numbers."
+              description="Invite team members from the Team page to start assigning tasks and linking Telegram accounts."
             />
           ) : (
             <div className="space-y-2">
@@ -192,8 +192,12 @@ export default async function OverviewPage() {
                     {member.overdueTasks > 0 ? (
                       <Badge tone="red">{member.overdueTasks} overdue</Badge>
                     ) : null}
-                    <Badge tone={member.whatsappVerified ? "green" : "neutral"}>
-                      {member.whatsappVerified ? "WA Verified" : "WA Unverified"}
+                    <Badge tone={member.telegramVerified ? "green" : "neutral"}>
+                      {member.telegramVerified
+                        ? member.telegramChatId
+                          ? "TG Linked"
+                          : "TG Verified"
+                        : "TG Unlinked"}
                     </Badge>
                   </div>
                 </SurfaceTile>
@@ -370,7 +374,7 @@ export default async function OverviewPage() {
             <EmptyState
               icon={<Clock size={20} />}
               title="No recorded actions yet"
-              description="Every task update, AI tool execution, WhatsApp dispatch, and automation event will appear here in IST."
+              description="Every task update, AI tool execution, Telegram dispatch, and automation event will appear here in IST."
             />
           ) : (
             <div className="space-y-2 max-h-80 overflow-y-auto pr-1">

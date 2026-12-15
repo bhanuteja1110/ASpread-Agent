@@ -81,20 +81,6 @@ export async function POST(request: Request) {
       is_active: true,
     });
 
-    if (phone) {
-      await admin.from("whatsapp_contacts").upsert(
-        {
-          organization_id: invite.organization_id,
-          user_id: userId,
-          phone_e164: phone,
-          display_name: input.fullName,
-          is_verified: false,
-          opted_in: true,
-        },
-        { onConflict: "organization_id,phone_e164" }
-      );
-    }
-
     await admin
       .from("invitations")
       .update({ accepted_at: new Date().toISOString() })

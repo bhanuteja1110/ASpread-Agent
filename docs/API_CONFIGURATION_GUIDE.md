@@ -28,17 +28,16 @@ Set `AI_PROVIDER` to one of: `nvidia`, `openai`, `anthropic`, `gemini`, or `mock
 
 ---
 
-## 3. Official Meta WhatsApp Business Cloud API
+## 3. Official Telegram Bot API & App Credentials
 
 | Variable | Visibility | Purpose | Where to Obtain |
 |---|---|---|---|
-| `WHATSAPP_APP_ID` | Server | Meta App identifier | Meta App Dashboard -> App Settings -> Basic |
-| `WHATSAPP_APP_SECRET` | **Server Only** | Verifies `X-Hub-Signature-256` HMAC on incoming webhooks | Meta App Dashboard -> App Settings -> Basic |
-| `WHATSAPP_PHONE_NUMBER_ID` | Server | Cloud API Phone Number ID | Meta App Dashboard -> WhatsApp -> API Setup |
-| `WHATSAPP_BUSINESS_ACCOUNT_ID` | Server | WABA identifier | Meta App Dashboard -> WhatsApp -> API Setup |
-| `WHATSAPP_ACCESS_TOKEN` | **Server Only** | System User permanent bearer token | Meta Business Manager -> System Users |
-| `WHATSAPP_VERIFY_TOKEN` | **Server Only** | Random secret string matched on `GET /api/webhooks/whatsapp` | Generate locally (`openssl rand -hex 32`) and paste in Meta Webhooks |
-| `WHATSAPP_DEV_MOCK` | Server | Set `false` for live API only, `true` to allow labeled mock mode when keys are absent | Environment setting |
+| `TELEGRAM_BOT_TOKEN` | **Server Only** | Official Bot API token (`123456:ABC...`) for sending & webhook setup | Message [`@BotFather`](https://t.me/BotFather) on Telegram (`/newbot`) |
+| `TELEGRAM_BOT_USERNAME` | Server | Optional handle without `@` shown in Settings & health cards | `@BotFather` bot handle |
+| `TELEGRAM_WEBHOOK_SECRET` | **Server Only** | Verifies `X-Telegram-Bot-Api-Secret-Token` on `POST /api/webhooks/telegram` | Generated locally (`openssl rand -hex 32`) |
+| `TELEGRAM_API_ID` | Server | Telegram app `api_id` for optional MTProto / Local Bot API server | [my.telegram.org/apps](https://my.telegram.org/apps) |
+| `TELEGRAM_API_HASH` | **Server Only** | Telegram app `api_hash` paired with `TELEGRAM_API_ID` | [my.telegram.org/apps](https://my.telegram.org/apps) |
+| `TELEGRAM_DEV_MOCK` | Server | Set `false` for live API only, `true` to allow labeled mock mode when bot token is absent | Environment setting |
 
 ---
 

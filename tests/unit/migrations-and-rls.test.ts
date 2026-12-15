@@ -72,4 +72,18 @@ describe("Phase 2: Supabase schema & RLS security invariants", () => {
     expect(sqlWithoutComments).not.toContain("audio/");
     expect(sqlWithoutComments).not.toContain("voice");
   });
+
+  it("enables RLS, revokes public/anon grants, and guards updates on telegram_contacts", () => {
+    const tgMigration = readMigration("replace_whatsapp_with_telegram.sql");
+    expect(tgMigration.toLowerCase()).toContain(
+      "alter table public.telegram_contacts enable row level security;"
+    );
+    expect(tgMigration.toLowerCase()).toContain(
+      "revoke all on public.telegram_contacts from public, anon;"
+    );
+    expect(tgMigration.toLowerCase()).toContain(
+      'create policy "telegram_contacts_update_admin"'
+    );
+    expect(tgMigration.toLowerCase()).toContain("with check");
+  });
 });

@@ -59,17 +59,11 @@ export async function PATCH(request: Request) {
     const patch: Record<string, unknown> = { updated_by: actor.userId };
     if (input.aiProvider !== undefined) patch.ai_provider = input.aiProvider;
     if (input.aiModel !== undefined) patch.ai_model = input.aiModel;
-    if (input.whatsappEnabled !== undefined) {
-      patch.whatsapp_enabled = input.whatsappEnabled;
+    if (input.telegramEnabled !== undefined) {
+      patch.telegram_enabled = input.telegramEnabled;
     }
-    if (input.whatsappPhoneNumberId !== undefined) {
-      patch.whatsapp_phone_number_id = input.whatsappPhoneNumberId;
-    }
-    if (input.whatsappBusinessAccountId !== undefined) {
-      patch.whatsapp_business_account_id = input.whatsappBusinessAccountId;
-    }
-    if (input.whatsappDefaultTemplate !== undefined) {
-      patch.whatsapp_default_template = input.whatsappDefaultTemplate;
+    if (input.telegramBotUsername !== undefined) {
+      patch.telegram_bot_username = input.telegramBotUsername;
     }
     if (input.dailyReportTimeIst !== undefined) {
       patch.daily_report_time_ist = input.dailyReportTimeIst;

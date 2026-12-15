@@ -10,7 +10,8 @@ import {
   computeHmacSha256Hex,
   hashTokenSha256,
   timingSafeEqualStrings,
-  verifyMetaSignature256,
+  verifyHmacSha256Signature,
+  verifyTelegramWebhookSecret,
 } from "@/lib/auth/crypto";
 import {
   canDecideApprovals,
@@ -56,19 +57,22 @@ describe("Phase 1: IST date and UTC conversion", () => {
 });
 
 describe("Phase 1: Cryptographic verification and RBAC", () => {
-  it("hashes tokens deterministically and verifies Meta signatures safely", () => {
+  it("hashes tokens deterministically and verifies webhook secrets safely", () => {
     const h1 = hashTokenSha256("token-1", "pepper");
     const h2 = hashTokenSha256("token-1", "pepper");
     expect(h1).toBe(h2);
     expect(timingSafeEqualStrings(h1, h2)).toBe(true);
 
-    const secret = "meta_app_secret_test";
-    const body = JSON.stringify({ object: "whatsapp_business_account" });
+    const secret = "telegram_webhook_secret_test";
+    expect(verifyTelegramWebhookSecret(secret, secret)).toBe(true);
+    expect(verifyTelegramWebhookSecret(secret, "wrong_secret")).toBe(false);
+
+    const body = JSON.stringify({ event: "n8n_ping" });
     const sig = `sha256=${computeHmacSha256Hex(secret, body)}`;
 
-    expect(verifyMetaSignature256(secret, body, sig)).toBe(true);
-    expect(verifyMetaSignature256(secret, `${body} `, sig)).toBe(false);
-    expect(verifyMetaSignature256(secret, body, "sha256=bad")).toBe(false);
+    expect(verifyHmacSha256Signature(secret, body, sig)).toBe(true);
+    expect(verifyHmacSha256Signature(secret, `${body} `, sig)).toBe(false);
+    expect(verifyHmacSha256Signature(secret, body, "sha256=bad")).toBe(false);
   });
 
   it("enforces strict role permissions and owner approval rules", () => {
@@ -81,7 +85,7 @@ describe("Phase 1: Cryptographic verification and RBAC", () => {
 
     expect(hasPermission("member", "tasks:assign")).toBe(false);
     expect(hasPermission("member", "tasks:read")).toBe(true);
-    expect(hasPermission("manager", "whatsapp:send")).toBe(true);
+    expect(hasPermission("manager", "telegram:send")).toBe(true);
 
     expect(requiresOwnerApproval("quotation")).toBe(true);
     expect(requiresOwnerApproval("permanent_deletion")).toBe(true);
@@ -91,17 +95,26 @@ describe("Phase 1: Cryptographic verification and RBAC", () => {
     expect(memberCreateTask.allowed).toBe(false);
   });
 
-  it("reports NVIDIA NIM and WhatsApp outbound readiness cleanly without leaking secrets", () => {
+  it("reports NVIDIA NIM and Telegram Bot readiness cleanly without leaking secrets", () => {
     const prevProvider = process.env.AI_PROVIDER;
     const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevTgApiId = process.env.TELEGRAM_API_ID;
+    const prevTgHash = process.env.TELEGRAM_API_HASH;
     process.env.AI_PROVIDER = "nvidia";
     process.env.NVIDIA_API_KEY = "nvapi-unit-test";
+    process.env.TELEGRAM_API_ID = "12345678";
+    process.env.TELEGRAM_API_HASH = "test-hash";
     const health = getIntegrationHealth();
     expect(health.aiProvider).toBe("nvidia");
     expect(health.aiProviderConfigured).toBe(true);
     expect(health.aiModel).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+    expect(health.telegramMtprotoConfigured).toBe(true);
     process.env.AI_PROVIDER = prevProvider;
     process.env.NVIDIA_API_KEY = prevNvidia;
+    if (prevTgApiId === undefined) delete process.env.TELEGRAM_API_ID;
+    else process.env.TELEGRAM_API_ID = prevTgApiId;
+    if (prevTgHash === undefined) delete process.env.TELEGRAM_API_HASH;
+    else process.env.TELEGRAM_API_HASH = prevTgHash;
   });
 
   it("resolves canonical production domain for onboarding links and webhooks", () => {

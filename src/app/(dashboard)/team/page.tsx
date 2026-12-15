@@ -3,7 +3,7 @@ import { hasPermission } from "@/lib/auth/permissions";
 import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { getIntegrationHealth } from "@/lib/env";
-import type { Invitation, MemberRole, WhatsAppContact } from "@/lib/domain/types";
+import type { Invitation, MemberRole, TelegramContact } from "@/lib/domain/types";
 import { TeamClient, type TeamMemberView } from "@/components/modules/team/TeamClient";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ export default async function TeamPage() {
         .select("primary_assignee_id, status")
         .eq("organization_id", actor.organizationId),
       db
-        .from("whatsapp_contacts")
+        .from("telegram_contacts")
         .select("*")
         .eq("organization_id", actor.organizationId),
       canManageTeam
@@ -53,7 +53,7 @@ export default async function TeamPage() {
       .filter((c: Record<string, unknown>) => c.user_id)
       .map((c: Record<string, unknown>) => [
         c.user_id as string,
-        c as unknown as WhatsAppContact,
+        c as unknown as TelegramContact,
       ])
   );
 
@@ -84,7 +84,7 @@ export default async function TeamPage() {
       role: m.role as MemberRole,
       isActive: Boolean(m.is_active),
       openTasks: openTaskCounts.get(uid) ?? 0,
-      whatsappContact: contactMap.get(uid) ?? null,
+      telegramContact: contactMap.get(uid) ?? null,
     };
   });
 
@@ -96,7 +96,7 @@ export default async function TeamPage() {
       initialInvitations={(invitesRes.data ?? []) as Invitation[]}
       canManageTeam={canManageTeam}
       canManageRoles={hasPermission(actor.role, "roles:manage")}
-      whatsappMockMode={health.whatsappMockMode}
+      telegramMockMode={health.telegramMockMode}
     />
   );
 }

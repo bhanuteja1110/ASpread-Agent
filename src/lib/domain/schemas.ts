@@ -38,10 +38,28 @@ export const leadStatusSchema = z.enum([
 
 export const leadSourceSchema = z.enum([
   "website",
-  "whatsapp",
+  "telegram",
   "referral",
   "manual",
 ]);
+
+export const telegramChatIdSchema = z
+  .string()
+  .trim()
+  .regex(/^-?\d{1,20}$/, "Telegram Chat ID must be numeric (e.g. 123456789)");
+
+export const telegramUsernameSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/^@/, ""))
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^[a-zA-Z0-9_]{3,32}$/,
+        "Telegram username must be 3-32 letters, numbers, or underscores"
+      )
+  );
 
 export const approvalActionTypeSchema = z.enum([
   "quotation",
@@ -179,21 +197,26 @@ export const updateLeadSchema = z.object({
   estimatedValueInr: z.number().nonnegative().max(1000000000).optional().nullable(),
 });
 
-export const registerWhatsAppContactSchema = z.object({
-  userId: uuidSchema.optional().nullable(),
-  phoneE164: e164PhoneSchema,
-  displayName: z.string().trim().min(2).max(120),
-  isVerified: z.boolean().default(false),
-  optedIn: z.boolean().default(true),
-});
+export const registerTelegramContactSchema = z
+  .object({
+    userId: uuidSchema.optional().nullable(),
+    telegramChatId: telegramChatIdSchema.optional().nullable(),
+    telegramUsername: telegramUsernameSchema.optional().nullable(),
+    displayName: z.string().trim().min(2).max(120),
+    isVerified: z.boolean().default(false),
+    optedIn: z.boolean().default(true),
+  })
+  .refine(
+    (v) => Boolean(v.telegramChatId || v.telegramUsername),
+    "Provide either a Telegram Chat ID or @username"
+  );
 
-export const sendWhatsAppRequestSchema = z.object({
+export const sendTelegramRequestSchema = z.object({
   recipientUserId: uuidSchema.optional(),
-  recipientPhone: e164PhoneSchema.optional(),
-  messageType: z.enum(["text", "template"]).default("text"),
+  recipientChatId: telegramChatIdSchema.optional(),
+  recipientUsername: telegramUsernameSchema.optional(),
   body: z.string().trim().min(1).max(4096),
-  templateName: z.string().trim().max(120).optional(),
-  templateParams: z.array(z.string().trim().max(500)).max(10).optional(),
+  parseMode: z.enum(["HTML", "MarkdownV2"]).optional(),
   idempotencyKey: z.string().trim().max(120).optional(),
 });
 
@@ -211,10 +234,14 @@ export const updateBusinessSettingsSchema = z.object({
   organizationName: z.string().trim().min(2).max(120).optional(),
   aiProvider: z.enum(["mock", "openai", "anthropic", "gemini", "nvidia"]).optional(),
   aiModel: z.string().trim().min(2).max(120).optional(),
-  whatsappEnabled: z.boolean().optional(),
-  whatsappPhoneNumberId: z.string().trim().max(100).optional().nullable(),
-  whatsappBusinessAccountId: z.string().trim().max(100).optional().nullable(),
-  whatsappDefaultTemplate: z.string().trim().max(120).optional(),
+  telegramEnabled: z.boolean().optional(),
+  telegramBotUsername: z
+    .string()
+    .trim()
+    .max(64)
+    .transform((value) => (value ? value.replace(/^@/, "") : value))
+    .optional()
+    .nullable(),
   dailyReportTimeIst: z
     .string()
     .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Must be HH:MM in 24-hour format")
@@ -235,7 +262,7 @@ export const updateAIPermissionSchema = z.object({
     "schedule_reminder",
     "create_lead",
     "get_leads",
-    "send_whatsapp",
+    "send_telegram",
     "generate_report",
     "request_approval",
     "search_knowledge",

@@ -134,7 +134,7 @@ export function InviteAcceptClient({
               </div>
               <div>
                 <label className="caption-4 mb-1 block text-neutral-300">
-                  WhatsApp Phone Number (E.164, Optional)
+                  Contact Phone Number (E.164, Optional)
                 </label>
                 <Input
                   value={phoneE164}

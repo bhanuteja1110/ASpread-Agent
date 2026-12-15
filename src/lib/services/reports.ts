@@ -26,7 +26,7 @@ export async function generateOperationalReport(
   db: SupabaseClient,
   actor: AuthenticatedActor,
   reportType: "daily" | "weekly" | "custom" = "daily",
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<GeneratedReportRecord> {
   if (!hasPermission(actor.role, "reports:generate")) {
     await recordActionLog(db, {

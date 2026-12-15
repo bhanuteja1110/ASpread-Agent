@@ -24,7 +24,7 @@ import { generateOperationalReport } from "@/lib/services/reports";
 import { createTask, listTasks, updateTask } from "@/lib/services/tasks";
 import { searchKnowledge } from "@/lib/knowledge/retriever";
 import { aiToolSchemas } from "@/lib/tools/schemas";
-import { sendWhatsAppMessage } from "@/lib/whatsapp/client";
+import { sendTelegramMessage } from "@/lib/telegram/client";
 
 export interface ToolExecutionResult {
   toolName: AIToolName;
@@ -113,7 +113,7 @@ export async function executeAITool(
   toolName: AIToolName,
   rawArgs: unknown
 ): Promise<ToolExecutionResult> {
-  const channel = actor.channel === "whatsapp" ? "whatsapp" : "ai_assistant";
+  const channel = actor.channel === "telegram" ? "telegram" : "ai_assistant";
 
   // 1. Validate tool existence and Zod schema
   const schema = aiToolSchemas[toolName];
@@ -512,12 +512,12 @@ export async function executeAITool(
 
       case "get_team_status": {
         const parsed = args as ReturnType<typeof aiToolSchemas.get_team_status.parse>;
-        const [team, tasks, waRes] = await Promise.all([
+        const [team, tasks, tgRes] = await Promise.all([
           listOrganizationTeamOptions(db, actor.organizationId),
           listTasks(db, actor),
           db
-            .from("whatsapp_contacts")
-            .select("user_id, is_verified, phone_e164")
+            .from("telegram_contacts")
+            .select("user_id, is_verified, telegram_chat_id, telegram_username")
             .eq("organization_id", actor.organizationId),
         ]);
 
@@ -529,13 +529,17 @@ export async function executeAITool(
             )
           : team;
 
-        const waMap = new Map(
-          (waRes.data ?? [])
-            .filter((w: { user_id: string | null }) => w.user_id)
-            .map((w: { user_id: string; is_verified: boolean; phone_e164: string }) => [
-              w.user_id,
-              w,
-            ])
+        const tgMap = new Map(
+          (tgRes.data ?? [])
+            .filter((t: { user_id: string | null }) => t.user_id)
+            .map(
+              (t: {
+                user_id: string;
+                is_verified: boolean;
+                telegram_chat_id: string | null;
+                telegram_username: string | null;
+              }) => [t.user_id, t]
+            )
         );
 
         const now = new Date();
@@ -543,7 +547,7 @@ export async function executeAITool(
           const memberTasks = tasks.filter(
             (t) => t.primary_assignee_id === member.userId && t.status !== "done"
           );
-          const wa = waMap.get(member.userId);
+          const tg = tgMap.get(member.userId);
           return {
             name: member.fullName,
             role: member.role,
@@ -551,7 +555,8 @@ export async function executeAITool(
             overdueTasksCount: memberTasks.filter((t) =>
               isOverdue(t.due_at, t.status, now)
             ).length,
-            whatsappVerified: Boolean(wa?.is_verified),
+            telegramVerified: Boolean(tg?.is_verified),
+            telegramLinked: Boolean(tg?.is_verified && tg?.telegram_chat_id),
             activeTasks: memberTasks.slice(0, 5).map((t) => ({
               title: t.title,
               status: t.status,
@@ -642,8 +647,8 @@ export async function executeAITool(
         };
       }
 
-      case "send_whatsapp": {
-        const parsed = args as ReturnType<typeof aiToolSchemas.send_whatsapp.parse>;
+      case "send_telegram": {
+        const parsed = args as ReturnType<typeof aiToolSchemas.send_telegram.parse>;
         const team = await listOrganizationTeamOptions(db, actor.organizationId);
         const match = resolveMember(team, parsed.recipientNameOrId);
         if (match.kind !== "resolved") {
@@ -658,12 +663,11 @@ export async function executeAITool(
           };
         }
 
-        const result = await sendWhatsAppMessage(db, {
+        const result = await sendTelegramMessage(db, {
           organizationId: actor.organizationId,
           recipientUserId: match.item.userId,
-          messageType: parsed.messageType,
           body: parsed.message,
-          templateName: parsed.templateName,
+          parseMode: parsed.parseMode,
           actorUserId: actor.userId,
           actorChannel: channel,
         });
@@ -673,7 +677,7 @@ export async function executeAITool(
             toolName,
             ok: false,
             status: "failed",
-            message: result.error ?? "WhatsApp dispatch failed.",
+            message: result.error ?? "Telegram dispatch failed.",
             data: result,
           };
         }
@@ -684,8 +688,8 @@ export async function executeAITool(
           status: "success",
           message:
             result.deliveryMode === "mock"
-              ? `Simulated WhatsApp dispatch to ${match.item.fullName} (${result.recipientPhone}) in development mock mode.`
-              : `Sent WhatsApp notification to ${match.item.fullName} (${result.recipientPhone}).`,
+              ? `Simulated Telegram dispatch to ${match.item.fullName} (${result.recipientLabel}) in development mock mode.`
+              : `Sent Telegram notification to ${match.item.fullName} (${result.recipientLabel}).`,
           data: result,
         };
       }

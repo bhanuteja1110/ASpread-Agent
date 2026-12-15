@@ -31,20 +31,31 @@ export function computeHmacSha256Hex(
 }
 
 /**
- * Verifies Meta WhatsApp Cloud API X-Hub-Signature-256 header against raw request body.
- * Format: "sha256=<lowercase_hex>"
+ * Verifies Telegram Bot API webhook secret header (`X-Telegram-Bot-Api-Secret-Token`)
+ * using constant-time string comparison.
  */
-export function verifyMetaSignature256(
-  appSecret: string,
+export function verifyTelegramWebhookSecret(
+  expectedSecret: string,
+  headerValue: string | null | undefined
+): boolean {
+  if (!expectedSecret || !headerValue) return false;
+  return timingSafeEqualStrings(expectedSecret.trim(), headerValue.trim());
+}
+
+/**
+ * Verifies a generic HMAC-SHA256 "sha256=<hex>" webhook signature header against raw bytes.
+ */
+export function verifyHmacSha256Signature(
+  secret: string,
   rawBody: string | Buffer,
   signatureHeader: string | null | undefined
 ): boolean {
-  if (!appSecret || !signatureHeader) return false;
+  if (!secret || !signatureHeader) return false;
   const trimmed = signatureHeader.trim();
   if (!trimmed.startsWith("sha256=")) return false;
   const providedHex = trimmed.slice("sha256=".length).toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(providedHex)) return false;
 
-  const expectedHex = computeHmacSha256Hex(appSecret, rawBody).toLowerCase();
+  const expectedHex = computeHmacSha256Hex(secret, rawBody).toLowerCase();
   return timingSafeEqualStrings(providedHex, expectedHex);
 }

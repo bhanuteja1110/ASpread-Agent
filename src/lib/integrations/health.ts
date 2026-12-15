@@ -22,8 +22,9 @@ export interface IntegrationCheckItem {
     | "supabase_public"
     | "supabase_admin"
     | "ai_provider"
-    | "whatsapp_outbound"
-    | "whatsapp_webhook"
+    | "telegram_bot"
+    | "telegram_webhook"
+    | "telegram_mtproto"
     | "n8n"
     | "internal_secrets";
   name: string;
@@ -59,7 +60,7 @@ const ENV_DOCS: Record<string, MissingEnvDoc> = {
     purpose: "Server-only Supabase secret key (sb_secret_... or service_role)",
     obtainUrl: "https://supabase.com/dashboard/project/_/settings/api-keys",
     requiredFor:
-      "Owner workspace bootstrap, invite onboarding, WhatsApp webhooks, n8n callbacks, and audit logs",
+      "Owner workspace bootstrap, invite onboarding, Telegram webhooks, n8n callbacks, and audit logs",
   },
   NVIDIA_API_KEY: {
     envVar: "NVIDIA_API_KEY",
@@ -85,29 +86,29 @@ const ENV_DOCS: Record<string, MissingEnvDoc> = {
     obtainUrl: "https://aistudio.google.com/apikey",
     requiredFor: "AI Assistant when AI_PROVIDER=gemini",
   },
-  WHATSAPP_PHONE_NUMBER_ID: {
-    envVar: "WHATSAPP_PHONE_NUMBER_ID",
-    purpose: "Meta Cloud API WhatsApp Business Phone Number ID",
-    obtainUrl: "https://developers.facebook.com/apps/",
-    requiredFor: "Sending official WhatsApp messages",
+  TELEGRAM_BOT_TOKEN: {
+    envVar: "TELEGRAM_BOT_TOKEN",
+    purpose: "Official Telegram Bot API token issued by @BotFather",
+    obtainUrl: "https://t.me/BotFather",
+    requiredFor: "Sending Telegram messages and verifying the live bot identity",
   },
-  WHATSAPP_ACCESS_TOKEN: {
-    envVar: "WHATSAPP_ACCESS_TOKEN",
-    purpose: "Meta System User permanent access token for Graph API",
-    obtainUrl: "https://business.facebook.com/settings/system-users",
-    requiredFor: "Calling Meta WhatsApp Business Cloud API",
+  TELEGRAM_WEBHOOK_SECRET: {
+    envVar: "TELEGRAM_WEBHOOK_SECRET",
+    purpose: "Secret token verified via X-Telegram-Bot-Api-Secret-Token header",
+    obtainUrl: "https://core.telegram.org/bots/api#setwebhook",
+    requiredFor: "Authenticating incoming POST /api/webhooks/telegram updates",
   },
-  WHATSAPP_APP_SECRET: {
-    envVar: "WHATSAPP_APP_SECRET",
-    purpose: "Meta App Secret used to verify X-Hub-Signature-256 webhook HMACs",
-    obtainUrl: "https://developers.facebook.com/apps/",
-    requiredFor: "Authenticating incoming WhatsApp webhook events",
+  TELEGRAM_API_ID: {
+    envVar: "TELEGRAM_API_ID",
+    purpose: "Telegram app api_id from my.telegram.org for optional MTProto / Local Bot API setups",
+    obtainUrl: "https://my.telegram.org/apps",
+    requiredFor: "Optional Telegram MTProto or self-hosted Bot API server",
   },
-  WHATSAPP_VERIFY_TOKEN: {
-    envVar: "WHATSAPP_VERIFY_TOKEN",
-    purpose: "Verification challenge token configured in Meta Webhook settings",
-    obtainUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/guides/set-up-webhooks",
-    requiredFor: "GET /api/webhooks/whatsapp subscription handshake",
+  TELEGRAM_API_HASH: {
+    envVar: "TELEGRAM_API_HASH",
+    purpose: "Telegram app api_hash paired with TELEGRAM_API_ID",
+    obtainUrl: "https://my.telegram.org/apps",
+    requiredFor: "Optional Telegram MTProto or self-hosted Bot API server",
   },
   N8N_INTERNAL_WEBHOOK_SECRET: {
     envVar: "N8N_INTERNAL_WEBHOOK_SECRET",
@@ -256,50 +257,71 @@ export function evaluateStaticIntegrationHealth(): IntegrationHealthReport {
     checkedAtUtc,
   });
 
-  // 4. WhatsApp Outbound
-  const waOutMissing: string[] = [];
-  if (!env.whatsappPhoneNumberId) waOutMissing.push("WHATSAPP_PHONE_NUMBER_ID");
-  if (!env.whatsappAccessToken) waOutMissing.push("WHATSAPP_ACCESS_TOKEN");
+  // 4. Telegram Bot API Outbound
+  const tgBotMissing = env.telegramOutboundConfigured
+    ? []
+    : ["TELEGRAM_BOT_TOKEN"];
 
   items.push({
-    id: "whatsapp_outbound",
-    name: "WhatsApp Outbound Graph API",
-    configState: waOutMissing.length === 0 ? "CONFIGURED" : "MISSING",
+    id: "telegram_bot",
+    name: "Telegram Bot API Outbound",
+    configState: tgBotMissing.length === 0 ? "CONFIGURED" : "MISSING",
     runtimeState:
-      waOutMissing.length === 0
+      tgBotMissing.length === 0
         ? "UNVERIFIED"
-        : env.whatsappDevMock
+        : env.telegramDevMock
           ? "DEGRADED"
           : "MISSING",
     summary:
-      waOutMissing.length === 0
-        ? `Phone ID ${env.whatsappPhoneNumberId} (${env.whatsappApiVersion}) configured`
-        : env.whatsappDevMock
-          ? "Credentials missing; development mock mode enabled"
-          : `Missing: ${waOutMissing.join(", ")}`,
-    details: `WABA=${env.whatsappBusinessAccountId || "Unset"} · API=${env.whatsappApiVersion}`,
-    missingVars: missingDocsFor(waOutMissing),
+      tgBotMissing.length === 0
+        ? `Bot token configured${env.telegramBotUsername ? ` (@${env.telegramBotUsername})` : ""}`
+        : env.telegramDevMock
+          ? "TELEGRAM_BOT_TOKEN missing; development mock mode enabled"
+          : "Missing TELEGRAM_BOT_TOKEN from @BotFather",
+    details: `Bot API endpoint: https://api.telegram.org/bot***${env.telegramBotUsername ? ` · @${env.telegramBotUsername}` : ""}`,
+    missingVars: missingDocsFor(tgBotMissing),
     checkedAtUtc,
   });
 
-  // 5. WhatsApp Webhook Security
-  const waHookMissing: string[] = [];
-  if (!env.whatsappAppSecret) waHookMissing.push("WHATSAPP_APP_SECRET");
-  if (!env.whatsappVerifyToken || env.whatsappVerifyToken.includes("replace")) {
-    waHookMissing.push("WHATSAPP_VERIFY_TOKEN");
+  // 5. Telegram Webhook Security
+  const tgHookMissing: string[] = [];
+  if (!env.telegramBotToken) tgHookMissing.push("TELEGRAM_BOT_TOKEN");
+  if (!env.telegramWebhookSecret || env.telegramWebhookSecret.includes("replace")) {
+    tgHookMissing.push("TELEGRAM_WEBHOOK_SECRET");
   }
 
   items.push({
-    id: "whatsapp_webhook",
-    name: "WhatsApp Webhook Verification",
-    configState: waHookMissing.length === 0 ? "CONFIGURED" : "MISSING",
-    runtimeState: waHookMissing.length === 0 ? "UNVERIFIED" : "MISSING",
+    id: "telegram_webhook",
+    name: "Telegram Webhook Verification",
+    configState: tgHookMissing.length === 0 ? "CONFIGURED" : "MISSING",
+    runtimeState: tgHookMissing.length === 0 ? "UNVERIFIED" : "MISSING",
     summary:
-      waHookMissing.length === 0
-        ? "X-Hub-Signature-256 secret and verify token configured"
-        : `Missing: ${waHookMissing.join(", ")}`,
-    details: `${env.appUrl}/api/webhooks/whatsapp`,
-    missingVars: missingDocsFor(waHookMissing),
+      tgHookMissing.length === 0
+        ? "Webhook secret token configured for X-Telegram-Bot-Api-Secret-Token"
+        : `Missing: ${tgHookMissing.join(", ")}`,
+    details: `${env.appUrl}/api/webhooks/telegram`,
+    missingVars: missingDocsFor(tgHookMissing),
+    checkedAtUtc,
+  });
+
+  // 6. Telegram App API (my.telegram.org MTProto / Local Bot API reference)
+  const tgAppMissing: string[] = [];
+  if (!env.telegramApiId) tgAppMissing.push("TELEGRAM_API_ID");
+  if (!env.telegramApiHash) tgAppMissing.push("TELEGRAM_API_HASH");
+
+  items.push({
+    id: "telegram_mtproto",
+    name: "Telegram App Credentials (my.telegram.org)",
+    configState: tgAppMissing.length === 0 ? "CONFIGURED" : "MISSING",
+    runtimeState: tgAppMissing.length === 0 ? "HEALTHY" : "UNVERIFIED",
+    summary:
+      tgAppMissing.length === 0
+        ? `App API ID ${env.telegramApiId} and server hash stored securely`
+        : `Optional MTProto / Local Bot API keys missing: ${tgAppMissing.join(", ")}`,
+    details: env.telegramApiId
+      ? `API ID: ${env.telegramApiId} · Hash stored server-side`
+      : "Optional for self-hosted Bot API / MTProto worker",
+    missingVars: missingDocsFor(tgAppMissing),
     checkedAtUtc,
   });
 
@@ -513,39 +535,95 @@ export async function runLiveIntegrationProbes(): Promise<IntegrationHealthRepor
         }
       }
 
-      if (item.id === "whatsapp_outbound") {
+      if (item.id === "telegram_bot") {
         try {
-          const url = `https://graph.facebook.com/${env.whatsappApiVersion}/${env.whatsappPhoneNumberId}?fields=display_phone_number,verified_name,code_verification_status`;
+          const url = `https://api.telegram.org/bot${env.telegramBotToken}/getMe`;
           const res = await fetch(url, {
-            headers: { Authorization: `Bearer ${env.whatsappAccessToken}` },
             signal: AbortSignal.timeout(8000),
           });
           const data = (await res.json()) as {
-            display_phone_number?: string;
-            code_verification_status?: string;
-            error?: { message?: string };
+            ok?: boolean;
+            description?: string;
+            result?: {
+              id?: number;
+              username?: string;
+              first_name?: string;
+            };
           };
-          if (!res.ok) {
+          if (!res.ok || !data.ok) {
             return {
               ...item,
               runtimeState:
-                res.status === 401 || res.status === 190 ? "INVALID" : "FAILED",
+                res.status === 401 || res.status === 404 ? "INVALID" : "FAILED",
               summary:
-                data.error?.message ?? `Meta Graph API returned HTTP ${res.status}`,
+                data.description ?? `Telegram Bot API returned HTTP ${res.status}`,
               checkedAtUtc,
             };
           }
           return {
             ...item,
             runtimeState: "HEALTHY",
-            summary: `Connected: ${data.display_phone_number ?? env.whatsappPhoneNumberId} (${data.code_verification_status ?? "VERIFIED"})`,
+            summary: `Connected: @${data.result?.username ?? "bot"} (${data.result?.first_name ?? "Telegram Bot"})`,
             checkedAtUtc,
           };
         } catch (err) {
           return {
             ...item,
             runtimeState: "FAILED",
-            summary: `Meta Graph API unreachable: ${err instanceof Error ? err.message : "error"}`,
+            summary: `Telegram Bot API unreachable: ${err instanceof Error ? err.message : "error"}`,
+            checkedAtUtc,
+          };
+        }
+      }
+
+      if (item.id === "telegram_webhook") {
+        try {
+          const url = `https://api.telegram.org/bot${env.telegramBotToken}/getWebhookInfo`;
+          const res = await fetch(url, {
+            signal: AbortSignal.timeout(8000),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            description?: string;
+            result?: {
+              url?: string;
+              pending_update_count?: number;
+              last_error_message?: string;
+            };
+          };
+          if (!res.ok || !data.ok) {
+            return {
+              ...item,
+              runtimeState: "FAILED",
+              summary:
+                data.description ?? `getWebhookInfo returned HTTP ${res.status}`,
+              checkedAtUtc,
+            };
+          }
+          const expectedUrl = `${env.appUrl}/api/webhooks/telegram`;
+          const currentUrl = data.result?.url ?? "";
+          if (!currentUrl) {
+            return {
+              ...item,
+              runtimeState: "DEGRADED",
+              summary: `Bot token valid, but Telegram webhook URL is not set yet (expected ${expectedUrl})`,
+              checkedAtUtc,
+            };
+          }
+          const matchesExpected = currentUrl === expectedUrl;
+          return {
+            ...item,
+            runtimeState: matchesExpected ? "HEALTHY" : "DEGRADED",
+            summary: matchesExpected
+              ? `Webhook active at ${currentUrl} (pending: ${data.result?.pending_update_count ?? 0})`
+              : `Webhook points to ${currentUrl} (expected ${expectedUrl})`,
+            checkedAtUtc,
+          };
+        } catch (err) {
+          return {
+            ...item,
+            runtimeState: "FAILED",
+            summary: `Telegram webhook probe failed: ${err instanceof Error ? err.message : "error"}`,
             checkedAtUtc,
           };
         }

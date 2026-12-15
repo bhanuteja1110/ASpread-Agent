@@ -4,7 +4,7 @@ import { useState } from "react";
 import {
   ClockCounterClockwise,
   ShieldWarning,
-  WhatsappLogo,
+  TelegramLogo,
 } from "@phosphor-icons/react";
 import { formatISTDateTime } from "@/lib/domain/dates";
 import { formatLabel } from "@/lib/utils";
@@ -42,7 +42,7 @@ export function ActivityClient({
       <div className="space-y-1">
         <h1 className="heading-4 text-white">Activity and Audit Trail</h1>
         <p className="body-6 text-neutral-400">
-          Immutable log of user actions, AI tool calls, WhatsApp events, and
+          Immutable log of user actions, AI tool calls, Telegram events, and
           owner approvals formatted in IST.
         </p>
       </div>
@@ -61,8 +61,8 @@ export function ActivityClient({
           variant={tab === "notifications" ? "primary" : "secondary"}
           onClick={() => setTab("notifications")}
         >
-          <WhatsappLogo size={15} />
-          WhatsApp and Alerts ({notificationLogs.length})
+          <TelegramLogo size={15} />
+          Telegram and Alerts ({notificationLogs.length})
         </Button>
         <Button
           size="sm"
@@ -79,7 +79,7 @@ export function ActivityClient({
           <EmptyState
             icon={<ClockCounterClockwise size={20} />}
             title="No actions recorded"
-            description="Operations performed via web dashboard, AI Assistant, WhatsApp, or n8n will appear here."
+            description="Operations performed via web dashboard, AI Assistant, Telegram, or n8n will appear here."
           />
         ) : (
           <Card className="space-y-2">
@@ -124,9 +124,9 @@ export function ActivityClient({
       {tab === "notifications" ? (
         notificationLogs.length === 0 ? (
           <EmptyState
-            icon={<WhatsappLogo size={20} />}
+            icon={<TelegramLogo size={20} />}
             title="No notification dispatches logged"
-            description="Outgoing WhatsApp templates, replies, and reminder dispatches are tracked here."
+            description="Outgoing Telegram notifications, replies, and reminder dispatches are tracked here."
           />
         ) : (
           <Card className="space-y-2">
@@ -138,10 +138,12 @@ export function ActivityClient({
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="body-5 text-white">
-                      {item.recipient_phone ?? "In App User"}
+                      {item.recipient_telegram_chat_id
+                        ? `Chat ID ${item.recipient_telegram_chat_id}`
+                        : "In App User"}
                     </span>
                     <Badge tone={item.delivery_mode === "live" ? "green" : "amber"}>
-                      {item.delivery_mode === "live" ? "Live Meta API" : "Mock Mode"}
+                      {item.delivery_mode === "live" ? "Live Bot API" : "Mock Mode"}
                     </Badge>
                     <Badge tone="neutral">{formatLabel(item.message_type)}</Badge>
                   </div>

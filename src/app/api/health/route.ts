@@ -21,7 +21,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     service: "aspread-ai",
-    scope: "text-chat-and-whatsapp-only",
+    scope: "text-chat-and-telegram-only",
     workspaceInitialized,
     overallState: report.overallState,
     integrations: health,

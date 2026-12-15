@@ -27,15 +27,15 @@ export interface ServerEnvConfig extends PublicEnvConfig {
   nvidiaApiKey: string;
   nvidiaBaseUrl: string;
   nvidiaModel: string;
-  whatsappApiVersion: string;
-  whatsappPhoneNumberId: string;
-  whatsappBusinessAccountId: string;
-  whatsappAccessToken: string;
-  whatsappVerifyToken: string;
-  whatsappAppSecret: string;
-  whatsappDevMock: boolean;
-  whatsappOutboundConfigured: boolean;
-  whatsappLiveConfigured: boolean;
+  telegramApiId: string;
+  telegramApiHash: string;
+  telegramBotToken: string;
+  telegramBotUsername: string;
+  telegramWebhookSecret: string;
+  telegramDevMock: boolean;
+  telegramOutboundConfigured: boolean;
+  telegramWebhookConfigured: boolean;
+  telegramMtprotoConfigured: boolean;
   n8nInternalWebhookSecret: string;
   n8nBaseUrl: string;
   n8nTriggerWebhookUrl: string;
@@ -51,10 +51,11 @@ export interface IntegrationHealthSnapshot {
   aiProvider: AIProviderName;
   aiProviderConfigured: boolean;
   aiModel: string;
-  whatsappOutboundConfigured: boolean;
-  whatsappLiveConfigured: boolean;
-  whatsappMockMode: boolean;
-  whatsappWebhookVerifyConfigured: boolean;
+  telegramOutboundConfigured: boolean;
+  telegramWebhookConfigured: boolean;
+  telegramMtprotoConfigured: boolean;
+  telegramMockMode: boolean;
+  telegramApiIdConfigured: boolean;
   n8nConfigured: boolean;
   timezone: string;
 }
@@ -241,24 +242,22 @@ export function getServerEnv(): ServerEnvConfig {
     (aiProvider === "gemini" && !isPlaceholder(geminiApiKey)) ||
     (aiProvider === "nvidia" && !isPlaceholder(nvidiaApiKey));
 
-  const whatsappApiVersion =
-    cleanEnv(process.env.WHATSAPP_API_VERSION) || "v22.0";
-  const whatsappPhoneNumberId = cleanEnv(process.env.WHATSAPP_PHONE_NUMBER_ID);
-  const whatsappBusinessAccountId = cleanEnv(
-    process.env.WHATSAPP_BUSINESS_ACCOUNT_ID
+  const telegramApiId = cleanEnv(process.env.TELEGRAM_API_ID);
+  const telegramApiHash = cleanEnv(process.env.TELEGRAM_API_HASH);
+  const telegramBotToken = cleanEnv(process.env.TELEGRAM_BOT_TOKEN);
+  const telegramBotUsername = cleanEnv(process.env.TELEGRAM_BOT_USERNAME).replace(
+    /^@/,
+    ""
   );
-  const whatsappAccessToken = cleanEnv(process.env.WHATSAPP_ACCESS_TOKEN);
-  const whatsappVerifyToken = cleanEnv(process.env.WHATSAPP_VERIFY_TOKEN);
-  const whatsappAppSecret = cleanEnv(process.env.WHATSAPP_APP_SECRET);
-  const whatsappDevMock =
-    cleanEnv(process.env.WHATSAPP_DEV_MOCK).toLowerCase() !== "false";
+  const telegramWebhookSecret = cleanEnv(process.env.TELEGRAM_WEBHOOK_SECRET);
+  const telegramDevMock =
+    cleanEnv(process.env.TELEGRAM_DEV_MOCK).toLowerCase() !== "false";
 
-  const whatsappOutboundConfigured =
-    !isPlaceholder(whatsappPhoneNumberId) &&
-    !isPlaceholder(whatsappAccessToken);
-
-  const whatsappLiveConfigured =
-    whatsappOutboundConfigured && !isPlaceholder(whatsappAppSecret);
+  const telegramOutboundConfigured = !isPlaceholder(telegramBotToken);
+  const telegramWebhookConfigured =
+    telegramOutboundConfigured && !isPlaceholder(telegramWebhookSecret);
+  const telegramMtprotoConfigured =
+    !isPlaceholder(telegramApiId) && !isPlaceholder(telegramApiHash);
 
   const n8nInternalWebhookSecret = cleanEnv(
     process.env.N8N_INTERNAL_WEBHOOK_SECRET
@@ -287,15 +286,15 @@ export function getServerEnv(): ServerEnvConfig {
     nvidiaApiKey,
     nvidiaBaseUrl,
     nvidiaModel,
-    whatsappApiVersion,
-    whatsappPhoneNumberId,
-    whatsappBusinessAccountId,
-    whatsappAccessToken,
-    whatsappVerifyToken,
-    whatsappAppSecret,
-    whatsappDevMock,
-    whatsappOutboundConfigured,
-    whatsappLiveConfigured,
+    telegramApiId,
+    telegramApiHash,
+    telegramBotToken,
+    telegramBotUsername,
+    telegramWebhookSecret,
+    telegramDevMock,
+    telegramOutboundConfigured,
+    telegramWebhookConfigured,
+    telegramMtprotoConfigured,
     n8nInternalWebhookSecret,
     n8nBaseUrl,
     n8nTriggerWebhookUrl,
@@ -325,10 +324,11 @@ export function getIntegrationHealth(): IntegrationHealthSnapshot {
     aiProvider: env.aiProvider,
     aiProviderConfigured: env.aiProviderConfigured,
     aiModel,
-    whatsappOutboundConfigured: env.whatsappOutboundConfigured,
-    whatsappLiveConfigured: env.whatsappLiveConfigured,
-    whatsappMockMode: !env.whatsappOutboundConfigured && env.whatsappDevMock,
-    whatsappWebhookVerifyConfigured: !isPlaceholder(env.whatsappVerifyToken),
+    telegramOutboundConfigured: env.telegramOutboundConfigured,
+    telegramWebhookConfigured: env.telegramWebhookConfigured,
+    telegramMtprotoConfigured: env.telegramMtprotoConfigured,
+    telegramMockMode: !env.telegramOutboundConfigured && env.telegramDevMock,
+    telegramApiIdConfigured: Boolean(env.telegramApiId),
     n8nConfigured: env.n8nConfigured,
     timezone: env.appTimezone,
   };

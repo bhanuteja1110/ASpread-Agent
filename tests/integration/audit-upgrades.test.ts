@@ -13,7 +13,7 @@ import {
 } from "@/lib/http/rate-limit";
 import { evaluateStaticIntegrationHealth } from "@/lib/integrations/health";
 import { searchKnowledge } from "@/lib/knowledge/retriever";
-import { processMetaWebhookPayload } from "@/lib/whatsapp/webhook";
+import { processTelegramUpdate } from "@/lib/telegram/webhook";
 import { loadAuthorizedConversationMessages } from "@/app/api/assistant/conversations/route";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -64,6 +64,17 @@ class FakeTable {
 
   eq(col: string, val: unknown) {
     this.filters.push((r) => r[col] === val);
+    return this;
+  }
+
+  ilike(col: string, val: string) {
+    const target = val.toLowerCase();
+    this.filters.push((r) => String(r[col] ?? "").toLowerCase() === target);
+    return this;
+  }
+
+  is(col: string, val: unknown) {
+    this.filters.push((r) => (r[col] ?? null) === val);
     return this;
   }
 
@@ -239,12 +250,9 @@ describe("Master Upgrade Verification: Knowledge, Health, IDOR, Rate Limit, Pagi
     ).not.toBeNull();
   });
 
-  it("logs unregistered WhatsApp inbound probes when matching phone_number_id (BUG-04)", async () => {
+  it("ignores non-private or unverified Telegram inbound updates safely and deduplicates replays", async () => {
     const store = {
-      whatsapp_contacts: [] as Array<Record<string, unknown>>,
-      business_settings: [
-        { organization_id: ORG_ID, whatsapp_phone_number_id: "1531927440002442" },
-      ] as Array<Record<string, unknown>>,
+      telegram_contacts: [] as Array<Record<string, unknown>>,
       idempotency_keys: [] as Array<Record<string, unknown>>,
       action_logs: [] as Array<Record<string, unknown>>,
     };
@@ -256,31 +264,30 @@ describe("Master Upgrade Verification: Knowledge, Health, IDOR, Rate Limit, Pagi
         ),
     } as unknown as SupabaseClient;
 
-    const res = await processMetaWebhookPayload(db, {
-      object: "whatsapp_business_account",
-      entry: [
-        {
-          changes: [
-            {
-              value: {
-                metadata: { phone_number_id: "1531927440002442" },
-                messages: [
-                  {
-                    from: "919111111111",
-                    id: "wamid.probe.1",
-                    type: "text",
-                    text: { body: "Attempt access" },
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      ],
+    const res = await processTelegramUpdate(db, {
+      update_id: 90001,
+      message: {
+        message_id: 11,
+        date: 1734260000,
+        from: { id: 999888, first_name: "Unknown", username: "stranger" },
+        chat: { id: 999888, type: "private" },
+        text: "Attempt unauthorized access",
+      },
     });
 
     expect(res.rejectedUnverified).toBe(1);
-    expect(store.action_logs).toHaveLength(1);
-    expect(store.action_logs[0]?.action_name).toBe("whatsapp.inbound_rejected");
+    expect(store.idempotency_keys).toHaveLength(1);
+
+    const replay = await processTelegramUpdate(db, {
+      update_id: 90001,
+      message: {
+        message_id: 11,
+        date: 1734260000,
+        from: { id: 999888, first_name: "Unknown", username: "stranger" },
+        chat: { id: 999888, type: "private" },
+        text: "Attempt unauthorized access",
+      },
+    });
+    expect(replay.deduplicatedUpdates).toBe(1);
   });
 });

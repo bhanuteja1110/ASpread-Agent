@@ -12,11 +12,11 @@ export async function scheduleReminder(
     targetUserId: string;
     taskId?: string | null;
     message: string;
-    channel?: "whatsapp" | "in_app";
+    channel?: "telegram" | "in_app";
     scheduledFor: string;
     idempotencyKey?: string | null;
   },
-  actorChannel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  actorChannel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<{ reminder: Reminder; deduplicated: boolean }> {
   if (!hasPermission(actor.role, "reminders:schedule")) {
     await recordActionLog(db, {
@@ -52,7 +52,7 @@ export async function scheduleReminder(
       target_user_id: input.targetUserId,
       task_id: input.taskId ?? null,
       message: input.message,
-      channel: input.channel ?? "whatsapp",
+      channel: input.channel ?? "telegram",
       scheduled_for: scheduledUtc,
       status: "scheduled",
       created_by: actor.userId,
@@ -75,7 +75,7 @@ export async function scheduleReminder(
     status: "success",
     inputSummary: {
       targetUserId: input.targetUserId,
-      channel: input.channel ?? "whatsapp",
+      channel: input.channel ?? "telegram",
       scheduledFor: scheduledUtc,
     },
   });

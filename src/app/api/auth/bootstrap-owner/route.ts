@@ -113,18 +113,6 @@ export async function POST(request: Request) {
       is_active: true,
     });
 
-    if (phone) {
-      await admin.from("whatsapp_contacts").insert({
-        organization_id: org.id,
-        user_id: userId,
-        phone_e164: phone,
-        display_name: input.fullName,
-        is_verified: true,
-        verified_at: new Date().toISOString(),
-        opted_in: true,
-      });
-    }
-
     await admin.from("business_settings").insert({
       organization_id: org.id,
       ai_provider: env.aiProvider,
@@ -138,10 +126,8 @@ export async function POST(request: Request) {
               : env.aiProvider === "nvidia"
                 ? env.nvidiaModel
                 : "deterministic-mock-v1",
-      whatsapp_enabled: env.whatsappOutboundConfigured,
-      whatsapp_phone_number_id: env.whatsappPhoneNumberId || null,
-      whatsapp_business_account_id: env.whatsappBusinessAccountId || null,
-      whatsapp_default_template: "aspread_task_notification",
+      telegram_enabled: env.telegramOutboundConfigured,
+      telegram_bot_username: env.telegramBotUsername || null,
       daily_report_time_ist: "19:00",
       updated_by: userId,
     });

@@ -22,7 +22,7 @@ describe("Phase 9: Comprehensive RBAC & AI Permission Matrix Verification", () =
     expect(hasPermission("member", "tasks:assign")).toBe(false);
     expect(hasPermission("member", "team:manage")).toBe(false);
     expect(hasPermission("member", "clients:write")).toBe(false);
-    expect(hasPermission("member", "whatsapp:send")).toBe(false);
+    expect(hasPermission("member", "telegram:send")).toBe(false);
     expect(hasPermission("member", "reports:generate")).toBe(false);
     expect(hasPermission("member", "automations:manage")).toBe(false);
     expect(hasPermission("member", "settings:manage")).toBe(false);
@@ -34,7 +34,7 @@ describe("Phase 9: Comprehensive RBAC & AI Permission Matrix Verification", () =
         id: "1",
         organization_id: "org-1",
         role: "manager",
-        tool_name: "send_whatsapp",
+        tool_name: "send_telegram",
         allowed: true,
         requires_owner_approval: true,
         updated_by: "owner-1",
@@ -54,9 +54,9 @@ describe("Phase 9: Comprehensive RBAC & AI Permission Matrix Verification", () =
       },
     ];
 
-    const mgrWa = resolveAIToolPermission("manager", "send_whatsapp", overrides);
-    expect(mgrWa.allowed).toBe(true);
-    expect(mgrWa.requiresOwnerApproval).toBe(true);
+    const mgrTg = resolveAIToolPermission("manager", "send_telegram", overrides);
+    expect(mgrTg.allowed).toBe(true);
+    expect(mgrTg.requiresOwnerApproval).toBe(true);
 
     // Owner never requires self-approval
     const ownerCreate = resolveAIToolPermission("owner", "create_task", overrides);

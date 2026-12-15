@@ -329,7 +329,7 @@ export function AssistantChatClient({
           </div>
           <p className="body-6 text-neutral-400">
             Execute permitted studio operations, query tasks or team workload,
-            retrieve ASpread knowledge, dispatch WhatsApp alerts, and queue
+            retrieve ASpread knowledge, dispatch Telegram alerts, and queue
             approvals.
           </p>
         </div>
@@ -399,7 +399,7 @@ export function AssistantChatClient({
                     <div className="flex items-center justify-between gap-2">
                       <span className="body-5 truncate">{conv.title}</span>
                       <Badge
-                        tone={conv.channel === "whatsapp" ? "green" : "neutral"}
+                        tone={conv.channel === "telegram" ? "green" : "neutral"}
                       >
                         {formatLabel(conv.channel)}
                       </Badge>
@@ -452,7 +452,7 @@ export function AssistantChatClient({
               messages.map((msg) => {
                 const isUser =
                   msg.sender_type === "user" ||
-                  msg.sender_type === "whatsapp_user";
+                  msg.sender_type === "telegram_user";
                 const results = Array.isArray(msg.tool_results)
                   ? (msg.tool_results as unknown as ChatToolResultView[])
                   : [];
@@ -474,8 +474,8 @@ export function AssistantChatClient({
                       <div className="mb-1.5 flex items-center gap-2">
                         <span className="caption-3 text-neutral-300">
                           {isUser
-                            ? msg.sender_type === "whatsapp_user"
-                              ? "WhatsApp User"
+                            ? msg.sender_type === "telegram_user"
+                              ? "Telegram User"
                               : "You"
                             : "ASpread AI"}
                         </span>

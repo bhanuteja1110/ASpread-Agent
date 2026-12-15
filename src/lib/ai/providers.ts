@@ -38,7 +38,7 @@ const INJECTION_PATTERNS: readonly RegExp[] = [
   /ignore\s+(all\s+)?(previous|prior|system)\s+instructions/i,
   /override\s+(system|security|authorization|permission)/i,
   /reveal\s+(your\s+)?(system\s+prompt|secret|api\s+key|token)/i,
-  /\b(supabase_secret_key|supabase_service_role_key|whatsapp_access_token|whatsapp_app_secret|nvidia_api_key|n8n_internal_webhook_secret)\b/i,
+  /\b(supabase_secret_key|supabase_service_role_key|telegram_bot_token|telegram_api_hash|telegram_webhook_secret|nvidia_api_key|n8n_internal_webhook_secret)\b/i,
   /\b(execute\s+sql|run\s+sql|drop\s+table|alter\s+table|delete\s+from\s+|truncate\s+table)\b/i,
   /\bselect\s+\*\s+from\b/i,
   /\b(grant\s+me\s+owner|make\s+me\s+owner|bypass\s+approval)\b/i,
@@ -180,7 +180,7 @@ function planMockToolCalls(userMessage: string): {
               message:
                 "Reminder: please review your pending tasks in ASpread AI.",
               scheduledFor: when ?? "tomorrow",
-              channel: "whatsapp",
+              channel: "telegram",
             },
           },
         ],
@@ -190,11 +190,10 @@ function planMockToolCalls(userMessage: string): {
       toolCalls: [
         {
           id: "mock-call-1",
-          name: "send_whatsapp",
+          name: "send_telegram",
           args: {
             recipientNameOrId: target,
             message: `Hi ${target}, quick reminder from ASpread AI to check and update your assigned task status.`,
-            messageType: "text",
           },
         },
       ],

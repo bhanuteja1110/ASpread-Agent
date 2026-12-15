@@ -1,7 +1,7 @@
 {
   "name": "SAI-03-Task-Assignment",
   "active": false,
-  "tags": [{ "name": "aspread-ai" }, { "name": "whatsapp" }],
+  "tags": [{ "name": "aspread-ai" }, { "name": "telegram" }],
   "settings": {
     "executionOrder": "v1",
     "timezone": "Asia/Kolkata",

@@ -36,7 +36,7 @@ const LEAD_STATUSES: LeadStatus[] = [
 
 const LEAD_SOURCES: LeadSource[] = [
   "website",
-  "whatsapp",
+  "telegram",
   "referral",
   "manual",
 ];

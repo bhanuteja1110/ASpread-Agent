@@ -5,7 +5,7 @@ Status tracking across all 9 phases (`[x]` finished, `[ ]` pending, `[!]` blocke
 ## Phase 1: Foundation and Authentication
 - [x] Inspect workspace and initialize Git with `.gitignore` keeping `.env.local` excluded
 - [x] Pin exact package versions in `package.json` and commit `package-lock.json`
-- [x] Create `.env.example` with Supabase, LLM, WhatsApp Cloud API, and n8n placeholders
+- [x] Create `.env.example` with Supabase, LLM, Telegram Bot API, and n8n placeholders
 - [x] Implement UTC storage / `Asia/Kolkata` formatting helpers, Zod schemas, and domain types
 - [x] Implement `@supabase/ssr` client helpers, Next.js 16 `proxy.ts`, and `getUser()` actor resolver
 - [x] Implement `/login`, `/invite/[token]`, `/auth/callback`, `/api/health`, `/api/auth/bootstrap-owner`, `/api/auth/accept-invite`, `/api/auth/signout`
@@ -23,9 +23,9 @@ Status tracking across all 9 phases (`[x]` finished, `[ ]` pending, `[!]` blocke
 - [x] Build Projects CRUD, search/filter, milestones, and detail views + API routes
 - [x] Build Tasks CRUD, multi-assignees, comments, blockers, priorities, and detail views + API routes
 
-## Phase 5: Official WhatsApp Business Cloud API
-- [x] Implement raw-body `X-Hub-Signature-256` verification and `GET` webhook challenge
-- [x] Implement incoming text handling, verified contact verification, delivery status tracking, 24h window + template sender, and dev mock mode
+## Phase 5: Official Telegram Bot API
+- [x] Implement `X-Telegram-Bot-Api-Secret-Token` verification and webhook readiness check
+- [x] Implement incoming text handling, verified contact verification, `@username` auto-binding, text-only enforcement, and dev mock mode
 
 ## Phase 6: AI Tools and Text Chat
 - [x] Implement all 14 Zod-validated, permission-checked, action-logged backend AI tools
@@ -42,11 +42,11 @@ Status tracking across all 9 phases (`[x]` finished, `[ ]` pending, `[!]` blocke
 - [x] Build `/clients` lead intake, status workflow, and project conversion
 - [x] Build `/reports` daily/weekly operational summaries in IST
 - [x] Build `/activity` auditable action/notification/approval history
-- [x] Build `/team` member management, invites, and WhatsApp verification
-- [x] Build `/settings` organization config, AI provider, WhatsApp, n8n, and owner-only role/AI permission matrix
+- [x] Build `/team` member management, invites, and Telegram verification
+- [x] Build `/settings` organization config, AI provider, Telegram, n8n, and owner-only role/AI permission matrix
 
 ## Phase 9: Verification and Documentation
 - [x] Run full Vitest suite (unit, integration, permission tests)
 - [x] Run `npm run lint`, `npm run typecheck`, and `npm run build`
 - [x] Update `README.md` and `docs/N8N_SETUP.md`
-- [!] Live end-to-end tests against hosted Supabase, Meta Cloud API, LLM API, and n8n instance (blocked until real credentials are supplied in `.env.local`)
+- [!] Live end-to-end tests against hosted Supabase, Telegram Bot API, LLM API, and n8n instance (blocked until real credentials are supplied in `.env.local`)

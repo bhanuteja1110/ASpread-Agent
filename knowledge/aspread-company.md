@@ -8,7 +8,7 @@ ASpread is a digital solutions studio delivering web applications, brand and pro
 
 ## Operating Model
 - **Primary Operating Timezone**: `Asia/Kolkata` (IST, UTC+05:30). All database timestamps are stored in UTC and displayed in IST.
-- **Communication Channels Supported by ASpread AI**: Web text chat and official Meta WhatsApp Business Cloud API notifications/commands only (no voice or audio automation).
+- **Communication Channels Supported by ASpread AI**: Web text chat and official Telegram Bot API notifications/commands only (no voice or audio automation).
 - **Team Structure & Roles**:
   - `owner`: Full studio authority across strategy, approvals, pricing/quotations, role management, and security policies.
   - `admin`: Workspace configuration, employee onboarding, automation controls, and operations oversight.

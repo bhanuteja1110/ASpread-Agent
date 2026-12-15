@@ -20,9 +20,9 @@ Configure these environment variables on your n8n host/container before activati
 
 | Workflow File | Trigger | Backend Endpoint | Purpose |
 |---|---|---|---|
-| `SAI-01-WhatsApp-Incoming.json` | Webhook (`POST`) | `/api/internal/n8n/events` | Logs & routes relayed WhatsApp events |
+| `SAI-01-Telegram-Incoming.json` | Webhook (`POST`) | `/api/internal/n8n/events` | Logs & routes relayed Telegram events |
 | `SAI-02-Task-Create.json` | Webhook (`POST`) | `/api/internal/n8n/events` | Idempotent external task creation |
-| `SAI-03-Task-Assignment.json` | Webhook (`POST`) | `/api/internal/n8n/events` | WhatsApp notification on task assignment |
+| `SAI-03-Task-Assignment.json` | Webhook (`POST`) | `/api/internal/n8n/events` | Telegram notification on task assignment |
 | `SAI-04-Reminder-Engine.json` | Cron (`*/5 * * * *`) | `/api/internal/n8n/reminders` | Processes scheduled UTC reminders |
 | `SAI-05-Progress-Tracking.json` | Cron (`0 10,12,14,16,18,20 * * 1-6` IST) | `/api/internal/n8n/progress` | Scans overdue and blocked tasks |
 | `SAI-06-Daily-Report.json` | Cron (`0 19 * * 1-6` IST) | `/api/internal/n8n/daily-report` | Generates daily studio report |

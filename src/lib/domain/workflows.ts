@@ -9,10 +9,10 @@ export interface WorkflowDefinition {
 
 export const SAI_WORKFLOWS: readonly WorkflowDefinition[] = [
   {
-    workflow_code: "SAI-01-WhatsApp-Incoming",
-    name: "WhatsApp Incoming Router",
+    workflow_code: "SAI-01-Telegram-Incoming",
+    name: "Telegram Incoming Router",
     description:
-      "Routes verified employee WhatsApp messages into ASpread AI and returns text replies.",
+      "Routes verified employee Telegram bot messages into ASpread AI and returns text replies.",
     schedule_label: "Webhook event driven",
     trigger_type: "webhook",
     default_enabled: true,
@@ -30,7 +30,7 @@ export const SAI_WORKFLOWS: readonly WorkflowDefinition[] = [
     workflow_code: "SAI-03-Task-Assignment",
     name: "Task Assignment Notifier",
     description:
-      "Dispatches verified WhatsApp assignment alerts when tasks are assigned or reassigned.",
+      "Dispatches verified Telegram assignment alerts when tasks are assigned or reassigned.",
     schedule_label: "Event webhook",
     trigger_type: "event",
     default_enabled: true,
@@ -39,7 +39,7 @@ export const SAI_WORKFLOWS: readonly WorkflowDefinition[] = [
     workflow_code: "SAI-04-Reminder-Engine",
     name: "Scheduled Reminder Engine",
     description:
-      "Polls due UTC reminders every 5 minutes and sends WhatsApp or in app notifications.",
+      "Polls due UTC reminders every 5 minutes and sends Telegram or in app notifications.",
     schedule_label: "Every 5 minutes",
     trigger_type: "cron",
     default_enabled: true,

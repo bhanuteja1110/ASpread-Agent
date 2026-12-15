@@ -124,7 +124,7 @@ export async function createProject(
   db: SupabaseClient,
   actor: AuthenticatedActor,
   rawInput: unknown,
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<Project> {
   if (!hasPermission(actor.role, "projects:write")) {
     await recordActionLog(db, {
@@ -189,7 +189,7 @@ export async function updateProject(
   actor: AuthenticatedActor,
   projectId: string,
   rawInput: unknown,
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<Project> {
   if (!hasPermission(actor.role, "projects:write")) {
     await recordActionLog(db, {

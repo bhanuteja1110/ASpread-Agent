@@ -131,14 +131,14 @@ export function LoginClient({
                 <ShieldCheck size={18} weight="bold" />
               </div>
               <span className="title-3 text-white">ASpread AI</span>
-              <Badge tone="blue">Text and WhatsApp Only</Badge>
+              <Badge tone="blue">Text and Telegram Only</Badge>
             </div>
             <h1 className="heading-4 text-white">
               Studio Operations Control Center
             </h1>
             <p className="body-6 text-neutral-400">
               Authorized team access for ASpread Studio projects, tasks,
-              WhatsApp communications, and operational automations.
+              Telegram communications, and operational automations.
             </p>
           </div>
         </div>
@@ -228,7 +228,7 @@ export function LoginClient({
                   </div>
                   <div>
                     <label className="caption-4 mb-1 block text-neutral-300">
-                      WhatsApp Number (Optional E.164)
+                      Contact Number (Optional E.164)
                     </label>
                     <Input
                       value={phoneE164}
@@ -356,11 +356,15 @@ export function LoginClient({
                 offText={`Mock Mode (${health.aiModel})`}
               />
               <StatusRow
-                label="WhatsApp Cloud API"
-                ok={health.whatsappLiveConfigured}
-                okText="Live Meta API"
+                label="Telegram Bot API"
+                ok={health.telegramOutboundConfigured}
+                okText={
+                  health.telegramWebhookConfigured
+                    ? "Bot + Webhook Ready"
+                    : "Bot Token Ready"
+                }
                 offText={
-                  health.whatsappMockMode ? "Dev Mock Mode" : "Unconfigured"
+                  health.telegramMockMode ? "Dev Mock Mode" : "Unconfigured"
                 }
               />
               <StatusRow

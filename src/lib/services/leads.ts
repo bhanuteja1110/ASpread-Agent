@@ -64,7 +64,7 @@ export async function createLead(
   db: SupabaseClient,
   actor: AuthenticatedActor,
   rawInput: unknown,
-  channel: "web" | "ai_assistant" | "whatsapp" | "n8n" = "web"
+  channel: "web" | "ai_assistant" | "telegram" | "n8n" = "web"
 ): Promise<{ lead: ClientLead; deduplicated: boolean }> {
   if (!hasPermission(actor.role, "clients:write")) {
     await recordActionLog(db, {

@@ -24,7 +24,7 @@ export async function GET() {
           .from("profiles")
           .select("id, email, full_name, job_title, phone_e164"),
         db
-          .from("whatsapp_contacts")
+          .from("telegram_contacts")
           .select("*")
           .eq("organization_id", actor.organizationId),
       ]);
@@ -43,7 +43,7 @@ export async function GET() {
       return {
         ...m,
         profile: profileMap.get(uid) ?? null,
-        whatsappContact: contactMap.get(uid) ?? null,
+        telegramContact: contactMap.get(uid) ?? null,
       };
     });
 

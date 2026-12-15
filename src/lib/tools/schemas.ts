@@ -63,7 +63,7 @@ export const aiToolSchemas = {
     message: z.string().trim().min(2).max(1000),
     scheduledFor: z.string().trim().min(1).max(80).default("tomorrow"),
     taskId: uuidSchema.optional(),
-    channel: z.enum(["whatsapp", "in_app"]).default("whatsapp"),
+    channel: z.enum(["telegram", "in_app"]).default("telegram"),
     idempotencyKey: z.string().trim().max(120).optional(),
   }),
   create_lead: z.object({
@@ -80,11 +80,10 @@ export const aiToolSchemas = {
     status: leadStatusSchema.optional(),
     search: z.string().trim().max(160).optional(),
   }),
-  send_whatsapp: z.object({
+  send_telegram: z.object({
     recipientNameOrId: z.string().trim().min(1).max(120),
     message: z.string().trim().min(1).max(2000),
-    messageType: z.enum(["text", "template"]).default("text"),
-    templateName: z.string().trim().max(120).optional(),
+    parseMode: z.enum(["HTML", "MarkdownV2"]).optional(),
   }),
   generate_report: z.object({
     reportType: z.enum(["daily", "weekly", "custom"]).default("daily"),
@@ -226,7 +225,7 @@ export const AI_TOOL_SPECS: readonly AIToolSpec[] = [
   {
     name: "get_team_status",
     description:
-      "Inspect studio team members, active tasks, overdue tasks, and WhatsApp verification status.",
+      "Inspect studio team members, active tasks, overdue tasks, and Telegram verification status.",
     jsonSchema: {
       type: "object",
       properties: {
@@ -237,14 +236,14 @@ export const AI_TOOL_SPECS: readonly AIToolSpec[] = [
   {
     name: "schedule_reminder",
     description:
-      "Schedule a WhatsApp or in app reminder for an employee at a specified time or natural date.",
+      "Schedule a Telegram or in app reminder for an employee at a specified time or natural date.",
     jsonSchema: {
       type: "object",
       properties: {
         recipientNameOrId: { type: "string" },
         message: { type: "string" },
         scheduledFor: { type: "string" },
-        channel: { type: "string", enum: ["whatsapp", "in_app"] },
+        channel: { type: "string", enum: ["telegram", "in_app"] },
       },
       required: ["recipientNameOrId", "message"],
     },
@@ -262,7 +261,7 @@ export const AI_TOOL_SPECS: readonly AIToolSpec[] = [
         contactPhone: { type: "string" },
         source: {
           type: "string",
-          enum: ["website", "whatsapp", "referral", "manual"],
+          enum: ["website", "telegram", "referral", "manual"],
         },
         nextFollowUpAt: { type: "string" },
       },
@@ -291,16 +290,15 @@ export const AI_TOOL_SPECS: readonly AIToolSpec[] = [
     },
   },
   {
-    name: "send_whatsapp",
+    name: "send_telegram",
     description:
-      "Send a verified WhatsApp text or template notification to an active team member.",
+      "Send a verified Telegram text notification to an active team member via ASpread Telegram Bot.",
     jsonSchema: {
       type: "object",
       properties: {
         recipientNameOrId: { type: "string" },
         message: { type: "string" },
-        messageType: { type: "string", enum: ["text", "template"] },
-        templateName: { type: "string" },
+        parseMode: { type: "string", enum: ["HTML", "MarkdownV2"] },
       },
       required: ["recipientNameOrId", "message"],
     },

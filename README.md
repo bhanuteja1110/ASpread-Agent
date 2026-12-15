@@ -1,17 +1,17 @@
 # ASpread AI
 
-ASpread AI is an internal AI Operations Assistant built for ASpread Studio. It enables the owner and authorized team members to manage projects, tasks, deadlines, client enquiries, reminders, notifications, reports, and automations through **text chat** and the **official Meta WhatsApp Business Cloud API**.
+ASpread AI is an internal AI Operations Assistant built for ASpread Studio. It enables the owner and authorized team members to manage projects, tasks, deadlines, client enquiries, reminders, notifications, reports, and automations through **text chat** and the **official Telegram Bot API**.
 
-> **Scope Guardrail**: This platform supports **text chat and official WhatsApp Business Cloud API text/template messaging only**. Voice recording, microphone controls, speech-to-text, text-to-speech, and audio conversations are intentionally excluded.
+> **Scope Guardrail**: This platform supports **text chat and official Telegram Bot API text messaging only**. Voice recording, microphone controls, speech-to-text, text-to-speech, and audio conversations are intentionally excluded.
 
 ---
 
 ## Architecture Overview
 
 - **Trusted Boundary**: Next.js 16 App Router Server Components and API Route Handlers (`src/app/api/**`) enforce authentication, RBAC, Zod validation, idempotency, and audit logging. The browser never calls privileged database mutations or AI tools directly.
-- **Database & Security**: Supabase PostgreSQL with 23 operational and audit tables (`supabase/migrations/`), Row Level Security (`RLS`) enabled on all exposed tables, least-privilege `GRANT`s, private schema `SECURITY DEFINER` helpers, UTC storage (`timestamptz`), and `Asia/Kolkata` display formatting.
-- **AI Orchestration**: Configurable LLM provider (`mock`, `openai`, `anthropic`, `gemini`, `nvidia`) executing 14 typed backend tools (`src/lib/tools/`) with per-call DB permission verification and mandatory owner approval gates for quotations, discounts, financial commitments, marketing campaigns, permanent deletions, and permission changes.
-- **WhatsApp Cloud API**: Official Meta Graph API client (`src/lib/whatsapp/`) with raw-body `X-Hub-Signature-256` verification, `GET` webhook challenge verification, 24-hour messaging window + approved template enforcement, verified employee phone checks, replay deduplication, and explicitly labeled development mock mode.
+- **Database & Security**: Supabase PostgreSQL with operational, Telegram contact, and audit tables (`supabase/migrations/`), Row Level Security (`RLS`) enabled on all exposed tables, least-privilege `GRANT`s, private schema `SECURITY DEFINER` helpers, UTC storage (`timestamptz`), and `Asia/Kolkata` display formatting.
+- **AI Orchestration**: Configurable LLM provider (`mock`, `openai`, `anthropic`, `gemini`, `nvidia`) executing 15 typed backend tools (`src/lib/tools/`) with per-call DB permission verification and mandatory owner approval gates for quotations, discounts, financial commitments, marketing campaigns, permanent deletions, and permission changes.
+- **Telegram Bot API**: Official Telegram Bot API client (`src/lib/telegram/`) with `X-Telegram-Bot-Api-Secret-Token` webhook verification, private 1:1 DM routing, `@username`-to-`chat_id` auto-binding after `/start`, `update_id` replay deduplication, text-only enforcement, and explicitly labeled development mock mode. Optional `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` (`my.telegram.org`) are stored server-side for self-hosted Local Bot API / MTProto workflows.
 - **n8n Automations**: 8 exportable workflows (`SAI-01` through `SAI-08` in `n8n/workflows/`) calling HMAC-signed Next.js endpoints (`/api/internal/n8n/*`) with 5-minute replay protection and idempotency keys.
 
 ---
@@ -24,7 +24,7 @@ src/
 │   ├── (auth)/login, invite/[token]
 │   ├── (dashboard)/               # Overview, AI Assistant, Projects, Tasks, Team, Clients, Automations, Reports, Activity, Settings
 │   ├── auth/callback/route.ts
-│   └── api/                       # Auth, Projects, Tasks, Team, Clients, Reports, Settings, Approvals, Assistant, WhatsApp, n8n
+│   └── api/                       # Auth, Projects, Tasks, Team, Clients, Reports, Settings, Approvals, Assistant, Telegram, n8n
 ├── components/
 │   ├── layout/                    # Responsive sidebar + mobile drawer shell
 │   ├── modules/                   # Feature client views
@@ -36,8 +36,8 @@ src/
 │   ├── domain/                    # Types, Zod schemas, IST/UTC date utilities, workflow catalog
 │   ├── n8n/                       # HMAC verification & automation engine
 │   ├── services/                  # Shared business logic (projects, tasks, leads, reminders, reports, audit)
-│   ├── tools/                     # 14 typed AI backend tools + Zod schemas
-│   └── whatsapp/                  # Meta Cloud API sender & webhook handler
+│   ├── telegram/                  # Official Telegram Bot API sender & webhook handler
+│   ├── tools/                     # 15 typed AI backend tools + Zod schemas
 └── proxy.ts                       # Next.js 16 SSR cookie refresh & route protection
 supabase/migrations/               # Ordered PostgreSQL schema, RLS, grants, storage, realtime
 n8n/workflows/                     # SAI-01 through SAI-08 JSON exports
@@ -53,7 +53,7 @@ tests/                             # Vitest unit, integration, and permission te
 - Supabase project (hosted or local via Supabase CLI + Docker)
 - Optional for live external integrations:
   - LLM API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `NVIDIA_API_KEY`), or leave `AI_PROVIDER=mock` for deterministic local tool orchestration
-  - Meta WhatsApp Business Cloud API credentials (or leave `WHATSAPP_DEV_MOCK=true` for explicitly labeled mock mode)
+  - Official Telegram Bot API credentials (`TELEGRAM_BOT_TOKEN` from `@BotFather`, plus optional `TELEGRAM_API_ID` / `TELEGRAM_API_HASH` stored server-side) or leave `TELEGRAM_DEV_MOCK=true` for explicitly labeled mock mode
   - Self-hosted or cloud n8n instance
 
 ---
@@ -100,7 +100,8 @@ supabase db push
 Migration files:
 1. `supabase/migrations/20261215105345_initial_aspread_schema.sql` — 23 tables, UUID primary keys, foreign keys, UTC timestamps, constraints, composite/partial indexes, `private` schema.
 2. `supabase/migrations/20261215105833_rls_policies_and_grants.sql` — `private` `SECURITY DEFINER` role helpers, RLS enabled on every table, explicit role `GRANT`s, owner-only role/permission mutation policies.
-3. `supabase/migrations/20261215105959_storage_and_realtime.sql` — Private `project-assets` storage bucket (no audio MIME types) and Realtime publications.
+4. `supabase/migrations/20261215114843_add_nvidia_ai_provider.sql` — Adds `nvidia` AI provider option.
+5. `supabase/migrations/20261215183500_replace_whatsapp_with_telegram.sql` — Adds `telegram_contacts`, Telegram channel support, RLS policies, and non-secret Telegram workspace settings while keeping legacy schema history intact.
 
 ---
 
@@ -118,13 +119,13 @@ npm run dev
 
 ---
 
-## Official WhatsApp Business Cloud API Setup
+## Official Telegram Bot API Setup
 
-1. In Meta for Developers, configure your WhatsApp app webhook URL to:
-   `https://<your-domain>/api/webhooks/whatsapp`
-2. Set `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, and `WHATSAPP_ACCESS_TOKEN` in `.env.local` (and set `WHATSAPP_DEV_MOCK=false` for production).
-3. Register and verify employee E.164 phone numbers under **Team -> Register and Verify Employee WhatsApp**.
-4. Incoming webhooks verify `X-Hub-Signature-256` over raw request bytes, deduplicate `message.id`, verify active membership, refresh the 24-hour window, and route text commands through ASpread AI. Outside the 24-hour window, outbound notifications require an approved WhatsApp template.
+1. Create a bot via [`@BotFather`](https://t.me/BotFather) on Telegram (`/newbot`) to obtain `TELEGRAM_BOT_TOKEN` and your bot username (`TELEGRAM_BOT_USERNAME`).
+2. Add `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, and `TELEGRAM_WEBHOOK_SECRET` (plus optional `my.telegram.org` `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`) to `.env.local` and Vercel Environment Variables. Set `TELEGRAM_DEV_MOCK=false` when enforcing live Bot API delivery only.
+3. Click **Sync Webhook to Telegram** on **Settings -> Integration Health** (or call Telegram `setWebhook` pointing to `https://aspread-agent.vercel.app/api/webhooks/telegram` with `secret_token` set to `TELEGRAM_WEBHOOK_SECRET`).
+4. Register and verify employee Telegram `@username` or numeric `telegram_chat_id` under **Team -> Register and Verify Employee Telegram**. Employees registered by `@username` send `/start` once to the bot to auto-link their numeric `telegram_chat_id`.
+5. Incoming webhook updates verify `X-Telegram-Bot-Api-Secret-Token`, deduplicate `update_id`, enforce 1:1 private DM membership, reject voice/audio notes cleanly, and route text commands through ASpread AI.
 
 ---
 
@@ -146,9 +147,9 @@ npm run build
 ```
 
 Test coverage includes:
-- `tests/unit/auth-and-dates.test.ts` — UTC/IST conversion, natural deadline parsing, Meta HMAC & RBAC helpers
+- `tests/unit/auth-and-dates.test.ts` — UTC/IST conversion, natural deadline parsing, webhook secret/HMAC & RBAC helpers, canonical domain resolution
 - `tests/unit/migrations-and-rls.test.ts` — SQL RLS coverage, `private` schema safety, `WITH CHECK` enforcement, audio MIME exclusion
-- `tests/unit/whatsapp-cloud.test.ts` — Signature verification, replay deduplication, 24h window & template rules, mock vs live sender
+- `tests/unit/telegram-bot.test.ts` — Webhook secret verification, `update_id` replay deduplication, private-chat & text-only enforcement, `@username`-to-`chat_id` linking, mock vs live sender
 - `tests/integration/projects-and-tasks.test.ts` — Project/task CRUD, idempotency, member IDOR isolation
 - `tests/integration/ai-tools-and-chat.test.ts` — 14 AI tools, natural language commands, ambiguity clarification, approval gates, prompt injection resistance
 - `tests/integration/n8n-automations.test.ts` — n8n HMAC/replay protection, idempotency, disabled workflow skipping, all 8 exported workflow JSONs
@@ -163,4 +164,4 @@ Test coverage includes:
 2. Import the project into Vercel (`vercel.json` is configured with `bom1` Mumbai region and security headers including `Permissions-Policy: microphone=()`).
 3. Set all environment variables from `.env.example` in Vercel Project Settings (including `NEXT_PUBLIC_APP_URL=https://aspread-agent.vercel.app`; keep `SUPABASE_SECRET_KEY`, LLM API keys, Meta tokens, and `N8N_INTERNAL_WEBHOOK_SECRET` server-only).
 4. In Supabase Dashboard -> **Authentication** -> **URL Configuration**, set Site URL to `https://aspread-agent.vercel.app` and add `https://aspread-agent.vercel.app/**` to Redirect URLs so onboarding and auth callbacks match your production domain.
-5. Deploy only after verifying live Supabase migrations, Meta webhook callback URL (`https://aspread-agent.vercel.app/api/webhooks/whatsapp`), and n8n webhook URLs with the owner's explicit approval.
+5. Deploy only after verifying live Supabase migrations, Telegram webhook callback URL (`https://aspread-agent.vercel.app/api/webhooks/telegram`), and n8n webhook URLs with the owner's explicit approval.

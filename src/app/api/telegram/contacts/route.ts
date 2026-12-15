@@ -2,12 +2,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getProtectedRouteContext } from "@/lib/db/server-context";
 import {
-  registerWhatsAppContactSchema,
+  registerTelegramContactSchema,
   uuidSchema,
 } from "@/lib/domain/schemas";
 import { apiErrorResponse } from "@/lib/http/responses";
 import { recordActionLog } from "@/lib/services/audit";
-import { normalizeE164 } from "@/lib/whatsapp/client";
+import {
+  normalizeTelegramChatId,
+  normalizeTelegramUsername,
+} from "@/lib/telegram/client";
 
 const patchContactSchema = z.object({
   contactId: uuidSchema,
@@ -19,10 +22,13 @@ const patchContactSchema = z.object({
 export async function GET() {
   try {
     const { actor, db } = await getProtectedRouteContext("team:read");
-    const isAdminUp = actor.role === "owner" || actor.role === "admin" || actor.role === "manager";
+    const isAdminUp =
+      actor.role === "owner" ||
+      actor.role === "admin" ||
+      actor.role === "manager";
 
     const query = db
-      .from("whatsapp_contacts")
+      .from("telegram_contacts")
       .select("*")
       .eq("organization_id", actor.organizationId)
       .order("created_at", { ascending: false });
@@ -45,39 +51,76 @@ export async function POST(request: Request) {
   try {
     const { actor, adminDb } = await getProtectedRouteContext("team:manage");
     const body: unknown = await request.json();
-    const input = registerWhatsAppContactSchema.parse(body);
-    const phone = normalizeE164(input.phoneE164);
+    const input = registerTelegramContactSchema.parse(body);
 
-    const { data, error } = await adminDb
-      .from("whatsapp_contacts")
-      .upsert(
-        {
-          organization_id: actor.organizationId,
-          user_id: input.userId ?? null,
-          phone_e164: phone,
-          display_name: input.displayName,
-          is_verified: input.isVerified,
-          verified_at: input.isVerified ? new Date().toISOString() : null,
-          opted_in: input.optedIn,
-        },
-        { onConflict: "organization_id,phone_e164" }
-      )
-      .select("*")
-      .single();
+    const chatId = input.telegramChatId
+      ? normalizeTelegramChatId(input.telegramChatId)
+      : null;
+    const username = input.telegramUsername
+      ? normalizeTelegramUsername(input.telegramUsername)
+      : null;
+
+    let existingId: string | null = null;
+    if (input.userId) {
+      const { data: existingByUser } = await adminDb
+        .from("telegram_contacts")
+        .select("id")
+        .eq("organization_id", actor.organizationId)
+        .eq("user_id", input.userId)
+        .maybeSingle();
+      existingId = (existingByUser?.id as string | undefined) ?? null;
+    }
+    if (!existingId && chatId) {
+      const { data: existingByChat } = await adminDb
+        .from("telegram_contacts")
+        .select("id")
+        .eq("organization_id", actor.organizationId)
+        .eq("telegram_chat_id", chatId)
+        .maybeSingle();
+      existingId = (existingByChat?.id as string | undefined) ?? null;
+    }
+
+    const rowPayload = {
+      organization_id: actor.organizationId,
+      user_id: input.userId ?? null,
+      telegram_chat_id: chatId,
+      telegram_username: username,
+      display_name: input.displayName,
+      is_verified: input.isVerified,
+      verified_at: input.isVerified ? new Date().toISOString() : null,
+      opted_in: input.optedIn,
+    };
+
+    const { data, error } = existingId
+      ? await adminDb
+          .from("telegram_contacts")
+          .update(rowPayload)
+          .eq("id", existingId)
+          .select("*")
+          .single()
+      : await adminDb
+          .from("telegram_contacts")
+          .insert(rowPayload)
+          .select("*")
+          .single();
 
     if (error || !data) {
-      throw new Error(error?.message ?? "Failed to save WhatsApp contact");
+      throw new Error(error?.message ?? "Failed to save Telegram contact");
     }
 
     await recordActionLog(adminDb, {
       organizationId: actor.organizationId,
       actorUserId: actor.userId,
       actorChannel: "web",
-      actionName: "whatsapp.contact_upsert",
-      entityType: "whatsapp_contact",
+      actionName: "telegram.contact_upsert",
+      entityType: "telegram_contact",
       entityId: data.id,
       status: "success",
-      inputSummary: { phone, isVerified: input.isVerified },
+      inputSummary: {
+        chatId,
+        username,
+        isVerified: input.isVerified,
+      },
     });
 
     return NextResponse.json({ contact: data }, { status: 201 });
@@ -105,7 +148,7 @@ export async function PATCH(request: Request) {
     }
 
     const { data, error } = await adminDb
-      .from("whatsapp_contacts")
+      .from("telegram_contacts")
       .update(patch)
       .eq("id", input.contactId)
       .eq("organization_id", actor.organizationId)
@@ -123,9 +166,9 @@ export async function PATCH(request: Request) {
       organizationId: actor.organizationId,
       actorUserId: actor.userId,
       actorChannel: "web",
-      actionName: "whatsapp.contact_verify",
-      entityType: "whatsapp_contact",
-      entityId: input.contactId,
+      actionName: "telegram.contact_update",
+      entityType: "telegram_contact",
+      entityId: data.id,
       status: "success",
       inputSummary: patch,
     });

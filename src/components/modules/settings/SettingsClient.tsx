@@ -7,7 +7,7 @@ import {
   GearSix,
   Key,
   ShieldCheck,
-  WhatsappLogo,
+  TelegramLogo,
 } from "@phosphor-icons/react";
 import { formatLabel } from "@/lib/utils";
 import type {
@@ -71,14 +71,9 @@ export function SettingsClient({
   const [orgName, setOrgName] = useState(organization.name);
   const [aiProvider, setAiProvider] = useState(initialSettings.ai_provider);
   const [aiModel, setAiModel] = useState(initialSettings.ai_model);
-  const [waPhoneId, setWaPhoneId] = useState(
-    initialSettings.whatsapp_phone_number_id ?? ""
-  );
-  const [waWabaId, setWaWabaId] = useState(
-    initialSettings.whatsapp_business_account_id ?? ""
-  );
-  const [waTemplate, setWaTemplate] = useState(
-    initialSettings.whatsapp_default_template
+  const [tgEnabled, setTgEnabled] = useState(initialSettings.telegram_enabled);
+  const [tgBotUsername, setTgBotUsername] = useState(
+    initialSettings.telegram_bot_username ?? ""
   );
   const [dailyReportTime, setDailyReportTime] = useState(
     initialSettings.daily_report_time_ist
@@ -87,6 +82,7 @@ export function SettingsClient({
   const [healthReport, setHealthReport] =
     useState<IntegrationHealthReport>(initialHealthReport);
   const [probing, setProbing] = useState(false);
+  const [syncingWebhook, setSyncingWebhook] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +115,34 @@ export function SettingsClient({
     }
   }
 
+  async function registerTelegramWebhook() {
+    setError(null);
+    setNotice(null);
+    setSyncingWebhook(true);
+    try {
+      const res = await fetch("/api/telegram/webhook-setup", {
+        method: "POST",
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        webhookUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setError(data.error ?? "Failed to register Telegram webhook.");
+        return;
+      }
+      setNotice(`Telegram webhook synced to ${data.webhookUrl}.`);
+      await runLiveCheck();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Telegram webhook setup failed."
+      );
+    } finally {
+      setSyncingWebhook(false);
+    }
+  }
+
   async function handleSaveSettings(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -128,9 +152,8 @@ export function SettingsClient({
       const payload: Record<string, unknown> = {
         aiProvider,
         aiModel,
-        whatsappPhoneNumberId: waPhoneId || null,
-        whatsappBusinessAccountId: waWabaId || null,
-        whatsappDefaultTemplate: waTemplate,
+        telegramEnabled: tgEnabled,
+        telegramBotUsername: tgBotUsername || null,
         dailyReportTimeIst: dailyReportTime,
       };
       if (isOwner) {
@@ -205,7 +228,7 @@ export function SettingsClient({
         <h1 className="heading-4 text-white">Settings and Integrations</h1>
         <p className="body-6 text-neutral-400">
           Configure studio identity, AI models, live integration diagnostics,
-          WhatsApp setup, and role level AI permissions.
+          Telegram setup, and role level AI permissions.
         </p>
       </div>
 
@@ -277,39 +300,26 @@ export function SettingsClient({
 
             <div>
               <label className="caption-4 mb-1 block text-neutral-300">
-                WhatsApp Phone Number ID
+                Telegram Bot Username (from @BotFather)
               </label>
               <Input
-                value={waPhoneId}
+                value={tgBotUsername}
                 disabled={!canEditSettings}
-                onChange={(e) => setWaPhoneId(e.target.value)}
-                placeholder="Meta Cloud API Phone Number ID"
+                onChange={(e) => setTgBotUsername(e.target.value)}
+                placeholder="aspread_ops_bot"
               />
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="caption-4 mb-1 block text-neutral-300">
-                  WhatsApp Business Account ID
-                </label>
-                <Input
-                  value={waWabaId}
-                  disabled={!canEditSettings}
-                  onChange={(e) => setWaWabaId(e.target.value)}
-                  placeholder="WABA ID"
-                />
-              </div>
-              <div>
-                <label className="caption-4 mb-1 block text-neutral-300">
-                  Default Template Name
-                </label>
-                <Input
-                  value={waTemplate}
-                  disabled={!canEditSettings}
-                  onChange={(e) => setWaTemplate(e.target.value)}
-                />
-              </div>
-            </div>
+            <label className="flex items-center gap-2 text-sm text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tgEnabled}
+                disabled={!canEditSettings}
+                onChange={(e) => setTgEnabled(e.target.checked)}
+                className="accent-blue-500"
+              />
+              Enable Telegram Bot operational notifications
+            </label>
 
             {canEditSettings ? (
               <Button type="submit" variant="primary" disabled={saving}>
@@ -322,7 +332,7 @@ export function SettingsClient({
         <Card className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <WhatsappLogo size={18} className="text-emerald-400" />
+              <TelegramLogo size={18} className="text-sky-400" />
               <h2 className="title-3 text-white">Integration Health</h2>
               <Badge tone={healthBadgeTone(healthReport.overallState)}>
                 {healthReport.overallState}
@@ -376,15 +386,31 @@ export function SettingsClient({
             ))}
           </div>
 
-          <SurfaceTile className="space-y-1">
-            <div className="flex items-center gap-1.5">
-              <Key size={14} className="text-blue-400" />
-              <p className="caption-3 text-white">
-                Meta Webhook Callback URL
-              </p>
+          <SurfaceTile className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Key size={14} className="text-blue-400" />
+                <p className="caption-3 text-white">
+                  Telegram Bot Webhook Callback URL
+                </p>
+              </div>
+              {canEditSettings ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={syncingWebhook}
+                  onClick={() => void registerTelegramWebhook()}
+                >
+                  {syncingWebhook ? "Syncing..." : "Sync Webhook to Telegram"}
+                </Button>
+              ) : null}
             </div>
             <p className="font-mono text-xs break-all text-blue-300">
-              {appUrl}/api/webhooks/whatsapp
+              {appUrl}/api/webhooks/telegram
+            </p>
+            <p className="caption-5 text-neutral-400">
+              Verified via X-Telegram-Bot-Api-Secret-Token using your server
+              TELEGRAM_WEBHOOK_SECRET.
             </p>
           </SurfaceTile>
         </Card>
