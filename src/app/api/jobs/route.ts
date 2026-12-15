@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getProtectedRouteContext } from "@/lib/db/server-context";
 import { enforceRateLimit } from "@/lib/http/rate-limit";
 import { apiErrorResponse, parseJsonBody } from "@/lib/http/responses";
@@ -55,6 +55,7 @@ export async function POST(request: Request) {
       db: adminDb,
       actor,
       input,
+      scheduleBackgroundWork: (task) => after(task),
     });
 
     const totalMs = performance.now() - t0;
@@ -69,7 +70,8 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { job, deduplicated },
       {
-        status: input.runAsync ? 202 : 200,
+        status:
+          job.status === "queued" || job.status === "running" ? 202 : 200,
         headers: {
           "X-Request-Id": requestId,
           "Server-Timing": buildServerTimingHeader([

@@ -106,14 +106,16 @@ export async function POST(request: Request) {
         adminDb,
         actor.organizationId,
         `manual:${actor.email}`,
-        idempotencyKey
+        idempotencyKey,
+        actor.userId
       );
     } else {
       result = await runDailyReportBatch(
         adminDb,
         actor.organizationId,
         `manual:${actor.email}`,
-        idempotencyKey
+        idempotencyKey,
+        actor.userId
       );
     }
 

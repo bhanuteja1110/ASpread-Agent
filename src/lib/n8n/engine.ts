@@ -42,19 +42,47 @@ async function resolveN8nActor(
     .maybeSingle();
   if (!org) return null;
 
-  let membershipQuery = db
-    .from("memberships")
-    .select("user_id, role, is_active")
-    .eq("organization_id", organizationId)
-    .eq("is_active", true);
+  let membership: {
+    user_id: string;
+    role: string;
+    is_active: boolean;
+  } | null = null;
 
   if (preferredUserId) {
-    membershipQuery = membershipQuery.eq("user_id", preferredUserId);
-  } else {
-    membershipQuery = membershipQuery.eq("role", "owner");
+    const { data } = await db
+      .from("memberships")
+      .select("user_id, role, is_active")
+      .eq("organization_id", organizationId)
+      .eq("is_active", true)
+      .eq("user_id", preferredUserId)
+      .limit(1)
+      .maybeSingle();
+    membership = (data as typeof membership) ?? null;
   }
 
-  const { data: membership } = await membershipQuery.limit(1).maybeSingle();
+  if (!membership) {
+    const { data: candidates } = await db
+      .from("memberships")
+      .select("user_id, role, is_active")
+      .eq("organization_id", organizationId)
+      .eq("is_active", true)
+      .limit(25);
+
+    const priority = { owner: 0, admin: 1, manager: 2 } as const;
+    const rows = ((candidates ?? []) as Array<{
+      user_id: string;
+      role: string;
+      is_active: boolean;
+    }>)
+      .filter((r) => r.role === "owner" || r.role === "admin" || r.role === "manager")
+      .sort((a, b) => {
+        const pa = priority[a.role as keyof typeof priority] ?? 99;
+        const pb = priority[b.role as keyof typeof priority] ?? 99;
+        return pa - pb;
+      });
+    membership = rows[0] ?? null;
+  }
+
   if (!membership) return null;
 
   const { data: profile } = await db
@@ -371,7 +399,8 @@ export async function runProgressCheckBatch(
   db: SupabaseClient,
   organizationId: string,
   triggerSource = "n8n-cron",
-  idempotencyKey?: string
+  idempotencyKey?: string,
+  preferredActorUserId?: string
 ): Promise<{ overdueTasks: number; blockedTasks: number; skipped?: boolean }> {
   const workflowCode = "SAI-05-Progress-Tracking";
   if (!(await isWorkflowEnabled(db, organizationId, workflowCode))) {
@@ -397,7 +426,11 @@ export async function runProgressCheckBatch(
 
   let ownerNotified = false;
   if (overdueTasks.length > 0 || blockedTasks.length > 0) {
-    const ownerActor = await resolveN8nActor(db, organizationId);
+    const ownerActor = await resolveN8nActor(
+      db,
+      organizationId,
+      preferredActorUserId
+    );
     if (ownerActor) {
       const alertText = `ASpread Progress Alert: ${overdueTasks.length} overdue task(s) and ${blockedTasks.length} blocked task(s) need attention.`;
       const tgResult = await sendTelegramMessage(db, {
@@ -445,7 +478,8 @@ export async function runDailyReportBatch(
   db: SupabaseClient,
   organizationId: string,
   triggerSource = "n8n-cron",
-  idempotencyKey?: string
+  idempotencyKey?: string,
+  preferredActorUserId?: string
 ): Promise<{ reportId?: string; skipped?: boolean }> {
   const workflowCode = "SAI-06-Daily-Report";
   if (!(await isWorkflowEnabled(db, organizationId, workflowCode))) {
@@ -459,9 +493,20 @@ export async function runDailyReportBatch(
     return { skipped: true };
   }
 
-  const actor = await resolveN8nActor(db, organizationId);
+  const actor = await resolveN8nActor(db, organizationId, preferredActorUserId);
   if (!actor) {
-    throw new Error("No active owner found to generate daily report");
+    await recordAutomationRun(db, {
+      organizationId,
+      workflowCode,
+      triggerSource,
+      status: "failed",
+      idempotencyKey,
+      errorMessage:
+        "No active owner, admin, or manager membership found to generate daily report",
+    });
+    throw new Error(
+      "No active owner, admin, or manager membership found to generate daily report"
+    );
   }
 
   const report = await generateOperationalReport(db, actor, "daily", "n8n");

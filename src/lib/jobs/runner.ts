@@ -107,7 +107,10 @@ function isMissingTableError(error: { code?: string; message?: string } | null):
   return (
     error.code === "42P01" ||
     error.code === "PGRST205" ||
-    msg.includes("background_jobs")
+    msg.includes("background_jobs") ||
+    msg.includes("schema cache") ||
+    msg.includes("does not exist") ||
+    msg.includes("permission denied")
   );
 }
 
@@ -281,7 +284,7 @@ export async function executeBackgroundJob(params: {
           }
           if (job.job_type === "automation_batch") {
             const workflowCode = String(job.payload.workflowCode ?? "");
-            const batchKey = `job:${job.id}:a1`;
+            const batchKey = `job:${job.id}:a${attempt}`;
             if (workflowCode === "SAI-04-Reminder-Engine") {
               return (await runDueRemindersBatch(
                 db,
@@ -295,7 +298,8 @@ export async function executeBackgroundJob(params: {
                 db,
                 actor.organizationId,
                 `job:${actor.userId}`,
-                batchKey
+                batchKey,
+                actor.userId
               )) as unknown as Record<string, unknown>;
             }
             if (workflowCode === "SAI-06-Daily-Report") {
@@ -303,7 +307,8 @@ export async function executeBackgroundJob(params: {
                 db,
                 actor.organizationId,
                 `job:${actor.userId}`,
-                batchKey
+                batchKey,
+                actor.userId
               )) as unknown as Record<string, unknown>;
             }
             throw new Error(`Unsupported workflow batch: ${workflowCode}`);
@@ -410,12 +415,21 @@ export async function enqueueBackgroundJob(params: {
   input: CreateBackgroundJobInput;
   timeoutMs?: number;
   retryBaseDelayMs?: number;
+  scheduleBackgroundWork?: (task: () => Promise<void>) => void;
   customRunner?: (
     job: BackgroundJobRecord,
     attempt: number
   ) => Promise<Record<string, unknown>>;
 }): Promise<{ job: BackgroundJobRecord; deduplicated: boolean }> {
-  const { db, actor, input, timeoutMs, retryBaseDelayMs, customRunner } = params;
+  const {
+    db,
+    actor,
+    input,
+    timeoutMs,
+    retryBaseDelayMs,
+    scheduleBackgroundWork,
+    customRunner,
+  } = params;
 
   if (input.jobType === "automation_batch") {
     if (!hasPermission(actor.role, "automations:manage")) {
@@ -488,7 +502,8 @@ export async function enqueueBackgroundJob(params: {
     .maybeSingle();
 
   let jobRecord: BackgroundJobRecord;
-  if (!insertError && inserted) {
+  const persistedToDb = Boolean(!insertError && inserted);
+  if (persistedToDb) {
     jobRecord = inserted as BackgroundJobRecord;
     storeMemoryJob(jobRecord);
   } else if (!insertError || isMissingTableError(insertError)) {
@@ -497,15 +512,24 @@ export async function enqueueBackgroundJob(params: {
     throw new Error(insertError.message);
   }
 
-  if (input.runAsync) {
-    void executeBackgroundJob({
-      db,
-      actor,
-      job: jobRecord,
-      timeoutMs,
-      retryBaseDelayMs,
-      customRunner,
-    });
+  // Only defer async execution if backed by durable DB storage; otherwise run inline
+  // so serverless deployments never lose state across instances.
+  if (input.runAsync && persistedToDb) {
+    const runTask = async () => {
+      await executeBackgroundJob({
+        db,
+        actor,
+        job: jobRecord,
+        timeoutMs,
+        retryBaseDelayMs,
+        customRunner,
+      });
+    };
+    if (scheduleBackgroundWork) {
+      scheduleBackgroundWork(runTask);
+    } else {
+      void runTask();
+    }
     return { job: jobRecord, deduplicated: false };
   }
 

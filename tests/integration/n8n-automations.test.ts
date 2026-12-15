@@ -3,7 +3,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { buildN8nSignatureHeaders, verifyN8nRequestSignature } from "@/lib/n8n/auth";
-import { processN8nEvent } from "@/lib/n8n/engine";
+import {
+  processN8nEvent,
+  runDailyReportBatch,
+  runDueRemindersBatch,
+  runProgressCheckBatch,
+} from "@/lib/n8n/engine";
 import { SAI_WORKFLOWS } from "@/lib/domain/workflows";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -38,6 +43,16 @@ class FakeQuery {
 
   eq(col: string, val: unknown) {
     this.filters.push((r) => r[col] === val);
+    return this;
+  }
+
+  in(col: string, vals: unknown[]) {
+    this.filters.push((r) => vals.includes(r[col]));
+    return this;
+  }
+
+  lte(col: string, val: string) {
+    this.filters.push((r) => String(r[col] ?? "") <= val);
     return this;
   }
 
@@ -220,5 +235,50 @@ describe("Phase 7: n8n HMAC security, idempotency, and workflow exports", () => 
       expect(parsed.nodes.length).toBeGreaterThanOrEqual(2);
       expect(parsed.settings.timezone).toBe("Asia/Kolkata");
     }
+  });
+
+  it("runs reminder, progress, and daily-report workflows cleanly for admin-only workspaces without owner rows", async () => {
+    const adminUserId = "55555555-5555-4555-8555-555555555555";
+    const store: Record<string, Array<Record<string, unknown>>> = {
+      organizations: [{ id: ORG_ID, name: "ASpread Studio" }],
+      memberships: [
+        {
+          organization_id: ORG_ID,
+          user_id: adminUserId,
+          role: "admin",
+          is_active: true,
+        },
+      ],
+      profiles: [{ id: adminUserId, email: "admin@aspread.pro", full_name: "Bhanuteja", job_title: "Founder" }],
+      automation_configs: [
+        { organization_id: ORG_ID, workflow_code: "SAI-04-Reminder-Engine", is_enabled: true },
+        { organization_id: ORG_ID, workflow_code: "SAI-05-Progress-Tracking", is_enabled: true },
+        { organization_id: ORG_ID, workflow_code: "SAI-06-Daily-Report", is_enabled: true },
+      ],
+      automation_runs: [],
+      reminders: [],
+      tasks: [],
+      projects: [],
+      client_leads: [],
+      approvals: [],
+      operational_reports: [],
+      telegram_contacts: [],
+      notification_logs: [],
+      action_logs: [],
+    };
+    const db = {
+      from: (table: string) => new FakeQuery(table, store),
+    } as unknown as SupabaseClient;
+
+    const rem = await runDueRemindersBatch(db, ORG_ID, "manual:test", "rem-1");
+    expect(rem.processed).toBe(0);
+
+    const prog = await runProgressCheckBatch(db, ORG_ID, "manual:test", "prog-1", adminUserId);
+    expect(prog.overdueTasks).toBe(0);
+
+    const daily = await runDailyReportBatch(db, ORG_ID, "manual:test", "daily-1");
+    expect(daily.reportId).toBeTruthy();
+    expect(store.operational_reports).toHaveLength(1);
+    expect(store.automation_runs).toHaveLength(3);
   });
 });

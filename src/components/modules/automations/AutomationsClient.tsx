@@ -71,7 +71,12 @@ export function AutomationsClient({
       const res = await safeFetchJson<{ job?: BackgroundJobRecord }>(
         `/api/jobs/${encodeURIComponent(jobId)}`
       );
-      if (!res.ok || !res.data?.job) return;
+      if (!res.ok || !res.data?.job) {
+        const msg =
+          res.error ?? "Background job status could not be refreshed.";
+        setError(msg);
+        return;
+      }
       const updated = res.data.job;
       setJobs((prev) => {
         const rest = prev.filter((j) => j.id !== updated.id);
@@ -123,10 +128,29 @@ export function AutomationsClient({
         return;
       }
       const created = result.data.job;
-      setJobs((prev) => [created, ...prev.filter((j) => j.id !== created.id)].slice(0, 6));
-      setNotice(`Queued background check (${created.id.slice(0, 8)}).`);
+      setJobs((prev) =>
+        [created, ...prev.filter((j) => j.id !== created.id)].slice(0, 6)
+      );
       if (created.status === "queued" || created.status === "running") {
+        setNotice(`Queued background check (${created.id.slice(0, 8)}).`);
         scheduleJobPoll(created.id);
+      } else if (created.status === "completed") {
+        setNotice(`Completed ${workflowCode} cleanly.`);
+        notify({
+          tone: "success",
+          title: "Background check completed",
+          description: workflowCode,
+        });
+        router.refresh();
+      } else {
+        const msg = created.error_message ?? "Background check failed.";
+        setError(msg);
+        notify({
+          tone: "error",
+          title: "Background check failed",
+          description: msg,
+        });
+        router.refresh();
       }
     } finally {
       setBusyCode(null);

@@ -283,4 +283,70 @@ describe("Background job execution, retries, idempotency, and AI context streami
     expect(queryCounter.messages ?? 0).toBe(0);
     expect(result.replyText).toContain("Website Launch");
   });
+
+  it("completes runAsync jobs inline without cross-lambda 404 when background_jobs table is not yet migrated", async () => {
+    const missingTableDb = {
+      from: (table: string) => {
+        if (table === "background_jobs") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: null,
+                    error: {
+                      code: "PGRST205",
+                      message:
+                        "Could not find the table 'public.background_jobs' in the schema cache",
+                    },
+                  }),
+                }),
+              }),
+            }),
+            insert: () => ({
+              select: () => ({
+                maybeSingle: async () => ({
+                  data: null,
+                  error: {
+                    code: "PGRST205",
+                    message:
+                      "Could not find the table 'public.background_jobs' in the schema cache",
+                  },
+                }),
+              }),
+            }),
+            update: () => ({
+              eq: () => ({
+                eq: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({
+                      data: null,
+                      error: { code: "PGRST205", message: "missing table" },
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        return makeDb();
+      },
+    } as unknown as SupabaseClient;
+
+    const admin = makeActor(OWNER_ID, "admin", ORG_A);
+    const { job } = await enqueueBackgroundJob({
+      db: missingTableDb,
+      actor: admin,
+      input: {
+        jobType: "automation_batch",
+        payload: { workflowCode: "SAI-05-Progress-Tracking" },
+        runAsync: true,
+      },
+      customRunner: async () => ({ overdueTasks: 0, blockedTasks: 0 }),
+    });
+
+    expect(job.status).toBe("completed");
+    expect(job.progress).toBe(100);
+    expect(job.result_summary).toEqual({ overdueTasks: 0, blockedTasks: 0 });
+  });
 });
