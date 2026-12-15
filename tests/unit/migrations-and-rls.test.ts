@@ -86,4 +86,21 @@ describe("Phase 2: Supabase schema & RLS security invariants", () => {
     );
     expect(tgMigration.toLowerCase()).toContain("with check");
   });
+
+  it("adds composite query indexes and RLS-enforced background_jobs table", () => {
+    const perfSql = readMigration("performance_indexes_and_background_jobs.sql");
+    expect(perfSql.toLowerCase()).toContain(
+      "create index if not exists idx_conversations_org_user_last"
+    );
+    expect(perfSql.toLowerCase()).toContain(
+      "create index if not exists idx_messages_org_conv_created_desc"
+    );
+    expect(perfSql.toLowerCase()).toContain(
+      "alter table public.background_jobs enable row level security;"
+    );
+    expect(perfSql.toLowerCase()).toContain(
+      "revoke all on public.background_jobs from public, anon;"
+    );
+    expect(perfSql.toLowerCase()).toContain("private.has_org_role");
+  });
 });

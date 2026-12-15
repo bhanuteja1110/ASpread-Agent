@@ -16,31 +16,45 @@ export default async function TeamPage() {
 
   const canManageTeam = hasPermission(actor.role, "team:manage");
 
-  const [membershipsRes, profilesRes, tasksRes, contactsRes, invitesRes] =
+  const [membershipsRes, tasksRes, contactsRes, invitesRes] =
     await Promise.all([
       db
         .from("memberships")
         .select("user_id, role, is_active")
         .eq("organization_id", actor.organizationId)
         .order("created_at", { ascending: true }),
-      db.from("profiles").select("id, full_name, email, job_title, phone_e164"),
       db
         .from("tasks")
         .select("primary_assignee_id, status")
         .eq("organization_id", actor.organizationId),
       db
         .from("telegram_contacts")
-        .select("*")
+        .select(
+          "id, organization_id, user_id, telegram_chat_id, telegram_username, display_name, is_verified, opted_in, last_inbound_at, created_at, updated_at"
+        )
         .eq("organization_id", actor.organizationId),
       canManageTeam
         ? db
             .from("invitations")
-            .select("*")
+            .select(
+              "id, organization_id, email, full_name, role, job_title, phone_e164, expires_at, accepted_at, revoked_at, created_at"
+            )
             .eq("organization_id", actor.organizationId)
             .order("created_at", { ascending: false })
             .limit(20)
         : Promise.resolve({ data: [] }),
     ]);
+
+  const memberIds = Array.from(
+    new Set((membershipsRes.data ?? []).map((m) => m.user_id as string))
+  );
+  const profilesRes =
+    memberIds.length > 0
+      ? await db
+          .from("profiles")
+          .select("id, full_name, email, job_title, phone_e164")
+          .in("id", memberIds)
+      : { data: [] };
 
   const profileMap = new Map(
     (profilesRes.data ?? []).map((p: Record<string, unknown>) => [

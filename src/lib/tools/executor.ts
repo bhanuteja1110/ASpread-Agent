@@ -23,8 +23,68 @@ import { scheduleReminder } from "@/lib/services/reminders";
 import { generateOperationalReport } from "@/lib/services/reports";
 import { createTask, listTasks, updateTask } from "@/lib/services/tasks";
 import { searchKnowledge } from "@/lib/knowledge/retriever";
+import { createCorrelationId, recordPerfSample } from "@/lib/perf/metrics";
 import { aiToolSchemas } from "@/lib/tools/schemas";
 import { sendTelegramMessage } from "@/lib/telegram/client";
+
+export interface ToolExecutionContext {
+  getPermRows: () => Promise<AIPermission[]>;
+  getTeam: () => Promise<TeamOption[]>;
+  getAllProjects: () => Promise<Project[]>;
+  getAllTasks: () => Promise<Task[]>;
+  invalidateProjects: () => void;
+  invalidateTasks: () => void;
+}
+
+/** Create a per-turn in-memory lookup cache so multi-tool turns avoid duplicate DB queries. */
+export function createToolExecutionContext(
+  db: SupabaseClient,
+  actor: AuthenticatedActor
+): ToolExecutionContext {
+  let permPromise: Promise<AIPermission[]> | null = null;
+  let teamPromise: Promise<TeamOption[]> | null = null;
+  let projectsPromise: Promise<Project[]> | null = null;
+  let tasksPromise: Promise<Task[]> | null = null;
+
+  return {
+    getPermRows: () => {
+      if (!permPromise) {
+        permPromise = Promise.resolve(
+          db
+            .from("ai_permissions")
+            .select("*")
+            .eq("organization_id", actor.organizationId)
+            .eq("role", actor.role)
+        ).then(({ data }) => (data ?? []) as AIPermission[]);
+      }
+      return permPromise;
+    },
+    getTeam: () => {
+      if (!teamPromise) {
+        teamPromise = listOrganizationTeamOptions(db, actor.organizationId);
+      }
+      return teamPromise;
+    },
+    getAllProjects: () => {
+      if (!projectsPromise) {
+        projectsPromise = listProjects(db, actor);
+      }
+      return projectsPromise;
+    },
+    getAllTasks: () => {
+      if (!tasksPromise) {
+        tasksPromise = listTasks(db, actor);
+      }
+      return tasksPromise;
+    },
+    invalidateProjects: () => {
+      projectsPromise = null;
+    },
+    invalidateTasks: () => {
+      tasksPromise = null;
+    },
+  };
+}
 
 export interface ToolExecutionResult {
   toolName: AIToolName;
@@ -111,8 +171,11 @@ export async function executeAITool(
   db: SupabaseClient,
   actor: AuthenticatedActor,
   toolName: AIToolName,
-  rawArgs: unknown
+  rawArgs: unknown,
+  context?: ToolExecutionContext
 ): Promise<ToolExecutionResult> {
+  const t0 = performance.now();
+  const ctx = context ?? createToolExecutionContext(db, actor);
   const channel = actor.channel === "telegram" ? "telegram" : "ai_assistant";
 
   // 1. Validate tool existence and Zod schema
@@ -151,16 +214,12 @@ export async function executeAITool(
   }
 
   // 2. Always verify actor permissions dynamically against DB + role matrix
-  const { data: permRows } = await db
-    .from("ai_permissions")
-    .select("*")
-    .eq("organization_id", actor.organizationId)
-    .eq("role", actor.role);
+  const permRows = await ctx.getPermRows();
 
   const policy = resolveAIToolPermission(
     actor.role,
     toolName,
-    (permRows ?? []) as AIPermission[]
+    permRows
   );
 
   if (!policy.allowed) {
@@ -221,7 +280,7 @@ export async function executeAITool(
     switch (toolName) {
       case "create_task": {
         const parsed = args as ReturnType<typeof aiToolSchemas.create_task.parse>;
-        const team = await listOrganizationTeamOptions(db, actor.organizationId);
+        const team = await ctx.getTeam();
         let primaryAssigneeId: string | null = null;
         let assigneeName = "Unassigned";
 
@@ -249,7 +308,7 @@ export async function executeAITool(
 
         let projectId: string | null = null;
         if (parsed.projectNameOrId) {
-          const projects = await listProjects(db, actor);
+          const projects = await ctx.getAllProjects();
           const projMatch = resolveProjectMatch(projects, parsed.projectNameOrId);
           if (projMatch.kind === "not_found") {
             return {
@@ -284,6 +343,7 @@ export async function executeAITool(
           },
           channel
         );
+        ctx.invalidateTasks();
 
         return {
           toolName,
@@ -299,8 +359,8 @@ export async function executeAITool(
       case "assign_task": {
         const parsed = args as ReturnType<typeof aiToolSchemas.assign_task.parse>;
         const [tasks, team] = await Promise.all([
-          listTasks(db, actor),
-          listOrganizationTeamOptions(db, actor.organizationId),
+          ctx.getAllTasks(),
+          ctx.getTeam(),
         ]);
         const taskMatch = resolveTaskMatch(tasks, parsed.taskIdOrTitle);
         if (taskMatch.kind !== "resolved") {
@@ -334,6 +394,7 @@ export async function executeAITool(
           { primaryAssigneeId: memberMatch.item.userId },
           channel
         );
+        ctx.invalidateTasks();
 
         return {
           toolName,
@@ -346,7 +407,7 @@ export async function executeAITool(
 
       case "update_task": {
         const parsed = args as ReturnType<typeof aiToolSchemas.update_task.parse>;
-        const tasks = await listTasks(db, actor);
+        const tasks = await ctx.getAllTasks();
         const taskMatch = resolveTaskMatch(tasks, parsed.taskIdOrTitle);
         if (taskMatch.kind !== "resolved") {
           return {
@@ -371,6 +432,7 @@ export async function executeAITool(
           },
           channel
         );
+        ctx.invalidateTasks();
         return {
           toolName,
           ok: true,
@@ -382,7 +444,7 @@ export async function executeAITool(
 
       case "get_tasks": {
         const parsed = args as ReturnType<typeof aiToolSchemas.get_tasks.parse>;
-        const team = await listOrganizationTeamOptions(db, actor.organizationId);
+        const team = await ctx.getTeam();
         let assigneeId: string | undefined;
         if (parsed.assigneeNameOrId) {
           const match = resolveMember(team, parsed.assigneeNameOrId);
@@ -402,7 +464,7 @@ export async function executeAITool(
 
         let projectId: string | undefined;
         if (parsed.projectNameOrId) {
-          const projects = await listProjects(db, actor);
+          const projects = await ctx.getAllProjects();
           const projMatch = resolveProjectMatch(projects, parsed.projectNameOrId);
           if (projMatch.kind === "resolved") {
             projectId = projMatch.item.id;
@@ -468,6 +530,7 @@ export async function executeAITool(
       case "create_project": {
         const parsed = args as ReturnType<typeof aiToolSchemas.create_project.parse>;
         const project = await createProject(db, actor, parsed, channel);
+        ctx.invalidateProjects();
         return {
           toolName,
           ok: true,
@@ -481,7 +544,7 @@ export async function executeAITool(
         const parsed = args as ReturnType<
           typeof aiToolSchemas.update_project_status.parse
         >;
-        const projects = await listProjects(db, actor);
+        const projects = await ctx.getAllProjects();
         const match = resolveProjectMatch(projects, parsed.projectIdOrName);
         if (match.kind !== "resolved") {
           return {
@@ -501,6 +564,7 @@ export async function executeAITool(
           { status: parsed.status },
           channel
         );
+        ctx.invalidateProjects();
         return {
           toolName,
           ok: true,
@@ -513,8 +577,8 @@ export async function executeAITool(
       case "get_team_status": {
         const parsed = args as ReturnType<typeof aiToolSchemas.get_team_status.parse>;
         const [team, tasks, tgRes] = await Promise.all([
-          listOrganizationTeamOptions(db, actor.organizationId),
-          listTasks(db, actor),
+          ctx.getTeam(),
+          ctx.getAllTasks(),
           db
             .from("telegram_contacts")
             .select("user_id, is_verified, telegram_chat_id, telegram_username")
@@ -579,7 +643,7 @@ export async function executeAITool(
         const parsed = args as ReturnType<
           typeof aiToolSchemas.schedule_reminder.parse
         >;
-        const team = await listOrganizationTeamOptions(db, actor.organizationId);
+        const team = await ctx.getTeam();
         const match = resolveMember(team, parsed.recipientNameOrId);
         if (match.kind !== "resolved") {
           return {
@@ -649,7 +713,7 @@ export async function executeAITool(
 
       case "send_telegram": {
         const parsed = args as ReturnType<typeof aiToolSchemas.send_telegram.parse>;
-        const team = await listOrganizationTeamOptions(db, actor.organizationId);
+        const team = await ctx.getTeam();
         const match = resolveMember(team, parsed.recipientNameOrId);
         if (match.kind !== "resolved") {
           return {
@@ -782,6 +846,13 @@ export async function executeAITool(
           typeof aiToolSchemas.search_knowledge.parse
         >;
         const chunks = searchKnowledge(parsed.query, parsed.maxResults);
+        recordPerfSample({
+          requestId: createCorrelationId("tool"),
+          category: "tool",
+          operation: toolName,
+          durationMs: performance.now() - t0,
+          ok: true,
+        });
 
         await recordActionLog(db, {
           organizationId: actor.organizationId,
@@ -845,5 +916,13 @@ export async function executeAITool(
       status: "failed",
       message: msg,
     };
+  } finally {
+    recordPerfSample({
+      requestId: createCorrelationId("tool"),
+      category: "tool",
+      operation: toolName,
+      durationMs: performance.now() - t0,
+      ok: true,
+    });
   }
 }

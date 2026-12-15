@@ -25,6 +25,7 @@ import type {
   ConfigHealthState,
   IntegrationHealthReport,
 } from "@/lib/integrations/health";
+import type { PerfSummarySnapshot } from "@/lib/perf/metrics";
 import {
   Badge,
   Button,
@@ -100,6 +101,9 @@ export function SettingsClient({
   const [permissions, setPermissions] = useState(initialPermissions);
   const [healthReport, setHealthReport] =
     useState<IntegrationHealthReport>(initialHealthReport);
+  const [perfSnapshot, setPerfSnapshot] =
+    useState<PerfSummarySnapshot | null>(null);
+  const [loadingPerf, setLoadingPerf] = useState(false);
   const [probing, setProbing] = useState(false);
   const [syncingWebhook, setSyncingWebhook] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
@@ -128,6 +132,28 @@ export function SettingsClient({
     }
   }
 
+  async function fetchPerfMetrics() {
+    if (!canEditSettings || loadingPerf) return;
+    setLoadingPerf(true);
+    try {
+      const result = await safeFetchJson<{ snapshot?: PerfSummarySnapshot }>(
+        "/api/perf"
+      );
+      if (result.ok && result.data?.snapshot) {
+        setPerfSnapshot(result.data.snapshot);
+      }
+    } finally {
+      setLoadingPerf(false);
+    }
+  }
+
+  function handleSectionChange(next: SettingsSection) {
+    setSection(next);
+    if (next === "health" && canEditSettings && !perfSnapshot) {
+      void fetchPerfMetrics();
+    }
+  }
+
   async function runLiveCheck() {
     if (probing) return;
     setError(null);
@@ -146,6 +172,7 @@ export function SettingsClient({
       const msg = `Live check completed (${result.data.overallState}).`;
       setNotice(msg);
       notify({ tone: "success", title: "Health check complete", description: msg });
+      await fetchPerfMetrics();
     } finally {
       setProbing(false);
     }
@@ -292,7 +319,7 @@ export function SettingsClient({
 
       <SegmentedTabs<SettingsSection>
         value={section}
-        onChange={setSection}
+        onChange={handleSectionChange}
         items={[
           {
             value: "workspace",
@@ -567,6 +594,108 @@ export function SettingsClient({
               </SurfaceTile>
             ))}
           </div>
+
+          {canEditSettings ? (
+            <div className="space-y-3 border-t border-[#313131] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="title-4 text-white">
+                    Runtime Latency (P50 / P95)
+                  </h3>
+                  <p className="caption-5 text-neutral-400">
+                    Non-PII request, AI TTFT, database, tool, and background job timings from this server runtime.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={loadingPerf}
+                  onClick={() => void fetchPerfMetrics()}
+                >
+                  <ArrowClockwise size={14} />
+                  {loadingPerf ? "Loading..." : "Refresh Metrics"}
+                </Button>
+              </div>
+
+              {perfSnapshot ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <SurfaceTile>
+                      <p className="caption-5 text-neutral-400">Samples</p>
+                      <p className="title-3 font-mono tabular-nums text-white">
+                        {perfSnapshot.totalSamples}
+                      </p>
+                    </SurfaceTile>
+                    <SurfaceTile>
+                      <p className="caption-5 text-neutral-400">Overall P50</p>
+                      <p className="title-3 font-mono tabular-nums text-white">
+                        {perfSnapshot.overallP50Ms} ms
+                      </p>
+                    </SurfaceTile>
+                    <SurfaceTile>
+                      <p className="caption-5 text-neutral-400">Overall P95</p>
+                      <p className="title-3 font-mono tabular-nums text-blue-300">
+                        {perfSnapshot.overallP95Ms} ms
+                      </p>
+                    </SurfaceTile>
+                    <SurfaceTile>
+                      <p className="caption-5 text-neutral-400">Failure Rate</p>
+                      <p className="title-3 font-mono tabular-nums text-white">
+                        {perfSnapshot.failureRatePct}%
+                      </p>
+                    </SurfaceTile>
+                  </div>
+
+                  {perfSnapshot.operations.length > 0 ? (
+                    <div className="overflow-x-auto rounded-xl border border-[#313131] bg-[#1F1F1F]">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-[#313131] text-neutral-400">
+                          <tr>
+                            <th className="px-3 py-2 font-medium">Operation</th>
+                            <th className="px-3 py-2 font-medium">Category</th>
+                            <th className="px-3 py-2 font-medium">Count</th>
+                            <th className="px-3 py-2 font-medium">P50</th>
+                            <th className="px-3 py-2 font-medium">P95</th>
+                            <th className="px-3 py-2 font-medium">Avg TTFT</th>
+                            <th className="px-3 py-2 font-medium">Failures</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#2B2B2B] font-mono tabular-nums text-neutral-200">
+                          {perfSnapshot.operations.slice(0, 12).map((op) => (
+                            <tr key={`${op.category}:${op.operation}`}>
+                              <td className="px-3 py-2 text-white">
+                                {op.operation}
+                              </td>
+                              <td className="px-3 py-2 text-neutral-400">
+                                {op.category}
+                              </td>
+                              <td className="px-3 py-2">{op.count}</td>
+                              <td className="px-3 py-2">{op.p50Ms} ms</td>
+                              <td className="px-3 py-2 text-blue-300">
+                                {op.p95Ms} ms
+                              </td>
+                              <td className="px-3 py-2 text-neutral-300">
+                                {op.avgTtftMs !== null
+                                  ? `${op.avgTtftMs} ms`
+                                  : "—"}
+                              </td>
+                              <td className="px-3 py-2">{op.failures}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="caption-5 text-neutral-500">
+                  {loadingPerf
+                    ? "Collecting runtime metrics..."
+                    : "No telemetry samples captured yet in this server instance."}
+                </p>
+              )}
+            </div>
+          ) : null}
         </Card>
       ) : null}
 

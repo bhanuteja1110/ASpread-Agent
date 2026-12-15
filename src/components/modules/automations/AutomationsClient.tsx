@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CaretDown,
@@ -15,6 +15,7 @@ import { formatISTDateTime } from "@/lib/domain/dates";
 import { safeFetchJson } from "@/lib/http/client";
 import { formatLabel } from "@/lib/utils";
 import type { AutomationConfig, AutomationRun } from "@/lib/domain/types";
+import type { BackgroundJobRecord } from "@/lib/jobs/runner";
 import {
   Badge,
   Button,
@@ -52,8 +53,113 @@ export function AutomationsClient({
   );
   const [expandedRunId, setExpandedRunId] = useState<string | null>(null);
   const [busyCode, setBusyCode] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<BackgroundJobRecord[]>([]);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    };
+  }, []);
+
+  function scheduleJobPoll(jobId: string) {
+    if (pollTimerRef.current) clearTimeout(pollTimerRef.current);
+    pollTimerRef.current = setTimeout(async () => {
+      const res = await safeFetchJson<{ job?: BackgroundJobRecord }>(
+        `/api/jobs/${encodeURIComponent(jobId)}`
+      );
+      if (!res.ok || !res.data?.job) return;
+      const updated = res.data.job;
+      setJobs((prev) => {
+        const rest = prev.filter((j) => j.id !== updated.id);
+        return [updated, ...rest].slice(0, 6);
+      });
+      if (updated.status === "queued" || updated.status === "running") {
+        scheduleJobPoll(jobId);
+      } else {
+        if (updated.status === "completed") {
+          notify({
+            tone: "success",
+            title: "Background check completed",
+            description: String(updated.payload.workflowCode ?? updated.job_type),
+          });
+          router.refresh();
+        } else {
+          notify({
+            tone: "error",
+            title: "Background check failed",
+            description: updated.error_message ?? "Check job details.",
+          });
+        }
+      }
+    }, 900);
+  }
+
+  async function queueWorkflowBackground(workflowCode: string) {
+    if (busyCode) return;
+    setError(null);
+    setNotice(null);
+    setBusyCode(workflowCode);
+    try {
+      const result = await safeFetchJson<{
+        job?: BackgroundJobRecord;
+        deduplicated?: boolean;
+      }>("/api/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jobType: "automation_batch",
+          payload: { workflowCode },
+          runAsync: true,
+        }),
+      });
+      if (!result.ok || !result.data?.job) {
+        const msg = result.error ?? "Failed to queue background job.";
+        setError(msg);
+        notify({ tone: "error", title: "Queue failed", description: msg });
+        return;
+      }
+      const created = result.data.job;
+      setJobs((prev) => [created, ...prev.filter((j) => j.id !== created.id)].slice(0, 6));
+      setNotice(`Queued background check (${created.id.slice(0, 8)}).`);
+      if (created.status === "queued" || created.status === "running") {
+        scheduleJobPoll(created.id);
+      }
+    } finally {
+      setBusyCode(null);
+    }
+  }
+
+  async function retryJob(jobId: string) {
+    if (retryingJobId) return;
+    setRetryingJobId(jobId);
+    try {
+      const res = await safeFetchJson<{ job?: BackgroundJobRecord }>(
+        `/api/jobs/${encodeURIComponent(jobId)}`,
+        { method: "POST" }
+      );
+      if (res.ok && res.data?.job) {
+        const updated = res.data.job;
+        setJobs((prev) =>
+          [updated, ...prev.filter((j) => j.id !== updated.id)].slice(0, 6)
+        );
+        notify({
+          tone: updated.status === "completed" ? "success" : "error",
+          title:
+            updated.status === "completed"
+              ? "Job retry succeeded"
+              : "Job retry failed",
+          description: updated.error_message ?? undefined,
+        });
+        router.refresh();
+      }
+    } finally {
+      setRetryingJobId(null);
+    }
+  }
 
   const failedRuns = useMemo(
     () => initialRuns.filter((r) => r.status === "failed"),
@@ -242,7 +348,17 @@ export function AutomationsClient({
               </SurfaceTile>
 
               {canManage && RUNNABLE_WORKFLOWS.has(wf.workflow_code) ? (
-                <div className="flex items-center justify-end pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busyCode === wf.workflow_code || !wf.is_enabled}
+                    onClick={() =>
+                      void queueWorkflowBackground(wf.workflow_code)
+                    }
+                  >
+                    Queue Background
+                  </Button>
                   <Button
                     size="sm"
                     variant="accent"
@@ -262,6 +378,59 @@ export function AutomationsClient({
           </Card>
         ))}
       </div>
+
+      {jobs.length > 0 ? (
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="title-4 text-white">Queued Background Tasks</h2>
+            <span className="font-mono text-xs tabular-nums text-neutral-400">
+              {jobs.length} recent
+            </span>
+          </div>
+          <div className="space-y-2">
+            {jobs.map((job) => (
+              <SurfaceTile
+                key={job.id}
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-white">
+                      {String(job.payload.workflowCode ?? job.job_type)}
+                    </span>
+                    <Badge
+                      tone={
+                        job.status === "completed"
+                          ? "green"
+                          : job.status === "failed"
+                            ? "red"
+                            : "blue"
+                      }
+                    >
+                      {formatLabel(job.status)} · {job.progress}%
+                    </Badge>
+                  </div>
+                  <p className="caption-5 text-neutral-400">
+                    ID {job.id.slice(0, 8)} · Attempts {job.attempts}/
+                    {job.max_attempts}
+                    {job.error_message ? ` · ${job.error_message}` : ""}
+                  </p>
+                </div>
+                {job.status === "failed" ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={retryingJobId === job.id}
+                    onClick={() => void retryJob(job.id)}
+                  >
+                    {retryingJobId === job.id ? "Retrying..." : "Retry"}
+                  </Button>
+                ) : null}
+              </SurfaceTile>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

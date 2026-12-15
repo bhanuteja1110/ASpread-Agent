@@ -223,6 +223,7 @@ export const sendTelegramRequestSchema = z.object({
 export const assistantChatRequestSchema = z.object({
   conversationId: uuidSchema.optional(),
   message: z.string().trim().min(1).max(4000),
+  stream: z.boolean().optional(),
 });
 
 export const approvalDecisionSchema = z.object({

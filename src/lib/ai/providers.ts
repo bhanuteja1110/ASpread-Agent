@@ -26,13 +26,46 @@ export interface ProviderTurnOutput {
   text: string;
   toolCalls: PlannedToolCall[];
   modelUsed?: string;
+  ttftMs?: number;
+  retryCount?: number;
 }
+
+export const NVIDIA_FAST_MODEL = "qwen/qwen4-35b-a3b";
 
 export const NVIDIA_FALLBACK_MODELS: readonly string[] = [
   DEFAULT_NVIDIA_MODEL,
+  NVIDIA_FAST_MODEL,
   "nvidia/nemotron-3.5-lightning-30b-a3b",
-  "qwen/qwen4-35b-a3b",
 ];
+
+/** Route simple read/chat queries cleanly without paying complex-reasoning model latency. */
+export function classifyPromptComplexity(
+  userMessage: string
+): "simple" | "complex" {
+  const lower = userMessage.trim().toLowerCase();
+  if (
+    /\b(create|assign|schedule|update|approve|quotation|quote|discount|budget|invoice|convert|milestone|comment|send|remind|notify|report|add|delete|change role|permission)\b/i.test(
+      lower
+    )
+  ) {
+    return "complex";
+  }
+  return "simple";
+}
+
+/** Select the best NVIDIA NIM model by request complexity while honoring explicit non-default model overrides. */
+export function selectRoutedNvidiaModel(
+  requestedModel: string,
+  options: { isSynthesisTurn?: boolean; complexity?: "simple" | "complex" }
+): string {
+  if (requestedModel !== DEFAULT_NVIDIA_MODEL) {
+    return requestedModel;
+  }
+  if (options.isSynthesisTurn || options.complexity === "simple") {
+    return NVIDIA_FAST_MODEL;
+  }
+  return DEFAULT_NVIDIA_MODEL;
+}
 
 const MODEL_COOLDOWN_MS = 5 * 60_000;
 const nvidiaCooldownUntil = new Map<string, number>();
@@ -160,6 +193,8 @@ export interface RunModelTurnParams {
   userMessage: string;
   priorToolCalls?: PlannedToolCall[];
   priorToolResults?: ToolExecutionResult[];
+  onToken?: (delta: string) => void;
+  abortSignal?: AbortSignal;
 }
 
 const INJECTION_PATTERNS: readonly RegExp[] = [
@@ -577,17 +612,116 @@ export async function runProviderTurn(
 
       const requestedModel =
         params.model || (isNvidia ? env.nvidiaModel : env.openaiModel);
+      const isSynthesisTurn = Boolean(
+        params.priorToolResults && params.priorToolResults.length > 0
+      );
+      const complexity = classifyPromptComplexity(params.userMessage);
+      const routedModel = isNvidia
+        ? selectRoutedNvidiaModel(requestedModel, { isSynthesisTurn, complexity })
+        : requestedModel;
       const candidates = isNvidia
-        ? getNvidiaCandidateModels(requestedModel)
-        : [requestedModel];
+        ? getNvidiaCandidateModels(routedModel)
+        : [routedModel];
 
       const attemptedModels: string[] = [];
       let lastError: unknown = null;
+      let retryCount = 0;
 
       for (let i = 0; i < candidates.length; i += 1) {
         const candidateModel = candidates[i]!;
         attemptedModels.push(candidateModel);
+        const turnT0 = performance.now();
         try {
+          const timeoutSignal = AbortSignal.timeout(isNvidia ? 14000 : 25000);
+          const signal = params.abortSignal
+            ? AbortSignal.any([params.abortSignal, timeoutSignal])
+            : timeoutSignal;
+
+          if (params.onToken) {
+            const stream = await client.chat.completions.create(
+              {
+                model: candidateModel,
+                temperature: 0.2,
+                stream: true,
+                messages,
+                tools: toolsPayload,
+              },
+              { signal }
+            );
+
+            let ttftMs: number | undefined;
+            const textChunks: string[] = [];
+            const toolCallAcc = new Map<
+              number,
+              { id: string; name: string; argsRaw: string }
+            >();
+
+            for await (const chunk of stream) {
+              const choice = chunk.choices?.[0];
+              const delta = choice?.delta;
+              if (!delta) continue;
+
+              if (typeof delta.content === "string" && delta.content.length > 0) {
+                if (ttftMs === undefined) {
+                  ttftMs = performance.now() - turnT0;
+                }
+                textChunks.push(delta.content);
+                // Only stream tokens live when not planning tool calls
+                if (toolCallAcc.size === 0) {
+                  params.onToken(delta.content);
+                }
+              }
+
+              if (Array.isArray(delta.tool_calls)) {
+                for (const tcDelta of delta.tool_calls) {
+                  const idx = tcDelta.index ?? 0;
+                  const entry = toolCallAcc.get(idx) ?? {
+                    id: tcDelta.id || `stream-call-${idx}`,
+                    name: "",
+                    argsRaw: "",
+                  };
+                  if (tcDelta.id) entry.id = tcDelta.id;
+                  if (tcDelta.function?.name) {
+                    entry.name += tcDelta.function.name;
+                  }
+                  if (tcDelta.function?.arguments) {
+                    entry.argsRaw += tcDelta.function.arguments;
+                  }
+                  toolCallAcc.set(idx, entry);
+                }
+              }
+            }
+
+            const toolCalls: PlannedToolCall[] = Array.from(
+              toolCallAcc.entries()
+            )
+              .sort(([a], [b]) => a - b)
+              .map(([, entry]) => {
+                let parsedArgs: Record<string, unknown> = {};
+                try {
+                  parsedArgs = JSON.parse(entry.argsRaw || "{}") as Record<
+                    string,
+                    unknown
+                  >;
+                } catch {
+                  parsedArgs = {};
+                }
+                return {
+                  id: entry.id,
+                  name: entry.name as AIToolName,
+                  args: parsedArgs,
+                };
+              });
+
+            return {
+              text: textChunks.join(""),
+              toolCalls,
+              modelUsed: candidateModel,
+              ttftMs,
+              retryCount,
+            };
+          }
+
           const completion = await client.chat.completions.create(
             {
               model: candidateModel,
@@ -595,7 +729,7 @@ export async function runProviderTurn(
               messages,
               tools: toolsPayload,
             },
-            { signal: AbortSignal.timeout(isNvidia ? 14000 : 25000) }
+            { signal }
           );
 
           const msg = completion.choices[0]?.message;
@@ -622,12 +756,18 @@ export async function runProviderTurn(
             text: msg?.content ?? "",
             toolCalls,
             modelUsed: candidateModel,
+            ttftMs: performance.now() - turnT0,
+            retryCount,
           };
         } catch (candidateErr) {
           lastError = candidateErr;
+          if (params.abortSignal?.aborted) {
+            throw candidateErr;
+          }
           if (isNvidia && isRetryableUpstreamError(candidateErr)) {
             nvidiaCooldownUntil.set(candidateModel, Date.now() + MODEL_COOLDOWN_MS);
             if (i < candidates.length - 1) {
+              retryCount += 1;
               continue;
             }
           }

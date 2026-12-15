@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
@@ -34,12 +35,18 @@ import {
 } from "@phosphor-icons/react";
 import type { AuthenticatedActor } from "@/lib/domain/types";
 import { formatISTDateTime } from "@/lib/domain/dates";
-import { useDebouncedValue } from "@/lib/hooks/useDebouncedValue";
 import { safeFetchJson } from "@/lib/http/client";
 import { cn, formatLabel } from "@/lib/utils";
-import { Badge, Button, buttonClasses, Input } from "@/components/ui/primitives";
-import { ModalDialog, ToastProvider } from "@/components/ui/overlays";
-import type { GlobalSearchResultItem } from "@/app/api/search/route";
+import { Badge, Button, buttonClasses } from "@/components/ui/primitives";
+import { ToastProvider } from "@/components/ui/overlays";
+
+const LazyGlobalSearchModal = dynamic(
+  () =>
+    import("@/components/layout/GlobalSearchModal").then(
+      (m) => m.GlobalSearchModal
+    ),
+  { ssr: false }
+);
 
 export interface ShellNotificationItem {
   id: string;
@@ -187,13 +194,8 @@ export function DashboardShell({
   );
   const [signingOut, setSigningOut] = useState(false);
 
-  // Command palette state
+  // Lazy-loaded command palette toggle
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const debouncedQuery = useDebouncedValue(searchQuery, 180);
-  const [liveResults, setLiveResults] = useState<GlobalSearchResultItem[]>([]);
-  const [resolvedQuery, setResolvedQuery] = useState("");
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Notification centre popover
   const [notifOpen, setNotifOpen] = useState(false);
@@ -203,9 +205,6 @@ export function DashboardShell({
 
   function closeSearch() {
     setSearchOpen(false);
-    setSearchQuery("");
-    setLiveResults([]);
-    setResolvedQuery("");
   }
 
   function toggleCollapsed() {
@@ -225,25 +224,12 @@ export function DashboardShell({
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearchOpen((prev) => {
-          if (prev) {
-            setSearchQuery("");
-            setLiveResults([]);
-            setResolvedQuery("");
-          }
-          return !prev;
-        });
+        setSearchOpen((prev) => !prev);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
-
-  useEffect(() => {
-    if (!searchOpen) return;
-    const timer = setTimeout(() => searchInputRef.current?.focus(), 20);
-    return () => clearTimeout(timer);
-  }, [searchOpen]);
 
   // Close notification popover on outside click or Escape
   useEffect(() => {
@@ -264,32 +250,6 @@ export function DashboardShell({
     };
   }, [notifOpen]);
 
-  // Fetch debounced live workspace search items (async state updates only)
-  const trimmedQuery = debouncedQuery.trim();
-  const searching = Boolean(trimmedQuery) && resolvedQuery !== trimmedQuery;
-  const visibleResults = trimmedQuery ? liveResults : [];
-
-  useEffect(() => {
-    if (!searchOpen || !trimmedQuery) {
-      return;
-    }
-
-    const controller = new AbortController();
-    fetch(`/api/search?q=${encodeURIComponent(trimmedQuery)}`, {
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : { results: [] }))
-      .then((data: { results?: GlobalSearchResultItem[] }) => {
-        setLiveResults(data.results ?? []);
-        setResolvedQuery(trimmedQuery);
-      })
-      .catch(() => {
-        // Ignore abort errors cleanly
-      });
-
-    return () => controller.abort();
-  }, [trimmedQuery, searchOpen]);
-
   async function handleSignOut() {
     setSigningOut(true);
     try {
@@ -305,16 +265,6 @@ export function DashboardShell({
     if (href === "/") return pathname === "/";
     return pathname === href || pathname.startsWith(`${href}/`);
   }
-
-  const filteredRoutes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return NAV_ITEMS;
-    return NAV_ITEMS.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q)
-    );
-  }, [searchQuery]);
 
   function navigateTo(href: string) {
     closeSearch();
@@ -780,92 +730,14 @@ export function DashboardShell({
           </div>
         </div>
 
-        {/* Global Command / Search Modal */}
-        <ModalDialog
-          open={searchOpen}
-          onClose={closeSearch}
-          title="Quick Command and Search"
-        >
-          <div className="flex items-center gap-2 border-b border-[#313131] px-4 py-3">
-            <MagnifyingGlass size={18} className="text-neutral-400" />
-            <Input
-              ref={searchInputRef}
-              value={searchQuery}
-              onChange={(e) => {
-                const next = e.target.value;
-                setSearchQuery(next);
-                if (!next.trim()) {
-                  setLiveResults([]);
-                  setResolvedQuery("");
-                }
-              }}
-              placeholder="Jump to a page, project, task, client, or team member..."
-              className="border-0 bg-transparent px-0 py-0 focus-visible:ring-0"
-            />
-            <button
-              type="button"
-              onClick={closeSearch}
-              className="rounded border border-[#313131] bg-[#272727] px-2 py-0.5 font-mono text-[11px] text-neutral-300 cursor-pointer"
-            >
-              ESC
-            </button>
-          </div>
-
-          <div className="max-h-96 overflow-y-auto p-3 space-y-4">
-            {searchQuery.trim() ? (
-              <div className="space-y-1.5">
-                <p className="caption-4 px-2 text-neutral-400">
-                  {searching ? "Searching workspace..." : "Workspace Matches"}
-                </p>
-                {visibleResults.length === 0 && !searching ? (
-                  <p className="caption-4 px-2 py-2 text-neutral-500">
-                    No matching projects, tasks, leads, or members found.
-                  </p>
-                ) : (
-                  visibleResults.map((res) => (
-                    <button
-                      key={res.id}
-                      type="button"
-                      onClick={() => navigateTo(res.href)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-200 hover:bg-[#272727] cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="body-5 truncate text-white">{res.title}</p>
-                        <p className="caption-5 truncate text-neutral-400">
-                          {res.subtitle}
-                        </p>
-                      </div>
-                      <Badge tone="blue">{formatLabel(res.kind)}</Badge>
-                    </button>
-                  ))
-                )}
-              </div>
-            ) : null}
-
-            <div className="space-y-1">
-              <p className="caption-4 px-2 text-neutral-400">Navigation</p>
-              {filteredRoutes.map((route) => {
-                const Icon = route.icon;
-                return (
-                  <button
-                    key={route.href}
-                    type="button"
-                    onClick={() => navigateTo(route.href)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-200 hover:bg-[#272727] cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon size={16} className="text-blue-400" />
-                      <span className="body-5 text-white">{route.label}</span>
-                    </span>
-                    <span className="caption-5 text-neutral-400">
-                      {route.description}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </ModalDialog>
+        {searchOpen ? (
+          <LazyGlobalSearchModal
+            open={searchOpen}
+            routes={NAV_ITEMS}
+            onClose={closeSearch}
+            onNavigate={navigateTo}
+          />
+        ) : null}
       </div>
     </ToastProvider>
   );

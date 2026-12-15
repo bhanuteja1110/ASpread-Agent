@@ -49,38 +49,61 @@ export async function generateOperationalReport(
   const periodStartUtc = startDate.toISOString();
   const periodEndUtc = bounds.endUtc;
 
-  const [projectsRes, tasksRes, leadsRes, approvalsRes, profilesRes] =
+  const [projectsRes, tasksRes, leadsRes, approvalsRes, membershipsRes] =
     await Promise.all([
       db
         .from("projects")
-        .select("*")
+        .select("id, status, deadline_at")
         .eq("organization_id", actor.organizationId),
       db
         .from("tasks")
-        .select("*")
+        .select("id, title, status, due_at, completed_at, primary_assignee_id")
         .eq("organization_id", actor.organizationId),
       db
         .from("client_leads")
-        .select("*")
+        .select("id, status")
         .eq("organization_id", actor.organizationId),
       db
         .from("approvals")
         .select("id")
         .eq("organization_id", actor.organizationId)
         .eq("status", "pending"),
-      db.from("profiles").select("id, full_name"),
+      db
+        .from("memberships")
+        .select("user_id")
+        .eq("organization_id", actor.organizationId),
     ]);
 
   const projects = (projectsRes.data ?? []) as Project[];
   const tasks = (tasksRes.data ?? []) as Task[];
   const leads = (leadsRes.data ?? []) as ClientLead[];
   const pendingApprovals = (approvalsRes.data ?? []).length;
-  const profileMap = new Map(
-    (profilesRes.data ?? []).map((p: { id: string; full_name: string }) => [
-      p.id,
-      p.full_name,
+
+  const orgMemberIds = Array.from(
+    new Set([
+      ...((membershipsRes.data ?? []) as Array<{ user_id?: string }>)
+        .map((m) => m.user_id)
+        .filter((id): id is string => Boolean(id)),
+      ...tasks
+        .map((t) => t.primary_assignee_id)
+        .filter((id): id is string => Boolean(id)),
     ])
   );
+
+  let profilesData: Array<{ id: string; full_name: string }> = [];
+  if (orgMemberIds.length > 0) {
+    const profileQuery = db.from("profiles").select("id, full_name") as unknown as {
+      in?: (col: string, vals: string[]) => Promise<{ data: unknown[] | null }>;
+      then?: Promise<{ data: unknown[] | null }>["then"];
+    };
+    const res =
+      typeof profileQuery.in === "function"
+        ? await profileQuery.in("id", orgMemberIds)
+        : await (profileQuery as unknown as Promise<{ data: unknown[] | null }>);
+    profilesData = (res.data ?? []) as Array<{ id: string; full_name: string }>;
+  }
+
+  const profileMap = new Map(profilesData.map((p) => [p.id, p.full_name]));
 
   const now = new Date();
   const activeProjects = projects.filter((p) => p.status === "active");

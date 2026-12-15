@@ -366,7 +366,8 @@ export function AssistantChatClient({
   const [lastCitations, setLastCitations] = useState<string[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Subtle progressive reveal for new assistant replies
+  // Live SSE streaming status and fallback character reveal
+  const [streamStage, setStreamStage] = useState<string>("Thinking...");
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [streamedChars, setStreamedChars] = useState<number>(0);
 
@@ -567,60 +568,270 @@ export function AssistantChatClient({
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
+      setStreamStage("Understanding request...");
 
-      const result = await safeFetchJson<{
-        conversationId?: string;
-        replyText?: string;
-        toolResults?: ChatToolResultView[];
-        knowledgeCitations?: string[];
-      }>("/api/assistant/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          conversationId: activeConversationId ?? undefined,
-          message: trimmed,
-        }),
-      });
+      const upsertConversationSummary = (
+        convMeta: Conversation | undefined,
+        convId: string
+      ) => {
+        const entry: Conversation = convMeta ?? {
+          id: convId,
+          organization_id: "",
+          channel: "web",
+          user_id: null,
+          telegram_contact_id: null,
+          title: trimmed.slice(0, 64),
+          last_message_at: nowUtcIso(),
+          created_at: nowUtcIso(),
+          updated_at: nowUtcIso(),
+        };
+        setConversations((prev) => {
+          const rest = prev.filter((c) => c.id !== entry.id);
+          return [entry, ...rest];
+        });
+      };
 
-      abortControllerRef.current = null;
-      setSending(false);
+      const draftId = `stream-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      let draftInserted = false;
+      let accumulatedText = "";
+      let streamedTools: Record<string, unknown>[] = [];
+      const activeConvIdForDraft = activeConversationId ?? "";
 
-      if (result.aborted) {
+      const updateDraftBubble = (
+        nextText: string,
+        nextTools: Record<string, unknown>[],
+        convId: string
+      ) => {
+        setMessages((prev) => {
+          const existingIdx = prev.findIndex((m) => m.id === draftId);
+          if (existingIdx === -1) {
+            draftInserted = true;
+            return [
+              ...prev,
+              {
+                id: draftId,
+                organization_id: "",
+                conversation_id: convId,
+                sender_type: "assistant",
+                sender_user_id: null,
+                body: nextText,
+                tool_calls: [],
+                tool_results: nextTools,
+                external_message_id: null,
+                created_at: nowUtcIso(),
+              },
+            ];
+          }
+          const copy = [...prev];
+          const existing = copy[existingIdx]!;
+          copy[existingIdx] = {
+            ...existing,
+            conversation_id: convId || existing.conversation_id,
+            body: nextText,
+            tool_results: nextTools,
+          };
+          return copy;
+        });
+      };
+
+      try {
+        const response = await fetch("/api/assistant/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream",
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            conversationId: activeConversationId ?? undefined,
+            message: trimmed,
+            stream: true,
+          }),
+        });
+
+        const contentType = response.headers.get("content-type") ?? "";
+        if (!response.ok) {
+          let errMsg = `Request failed (${response.status})`;
+          try {
+            const errJson = (await response.json()) as { error?: string };
+            if (errJson?.error) errMsg = errJson.error;
+          } catch {
+            // keep status fallback
+          }
+          setFailedPrompt(trimmed);
+          setError(errMsg);
+          return;
+        }
+
+        if (contentType.includes("text/event-stream") && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let finished = false;
+
+          const applyDonePayload = (data: {
+            conversationId?: string;
+            conversation?: Conversation;
+            replyText?: string;
+            toolResults?: ChatToolResultView[];
+            knowledgeCitations?: string[];
+          }) => {
+            finished = true;
+            const resolvedConvId =
+              data.conversationId ?? activeConversationId ?? "";
+            if (!activeConversationId && resolvedConvId) {
+              setActiveConversationId(resolvedConvId);
+            }
+            if (resolvedConvId) {
+              upsertConversationSummary(data.conversation, resolvedConvId);
+            }
+            setLastCitations(data.knowledgeCitations ?? []);
+
+            const finalText = data.replyText ?? accumulatedText;
+            const finalTools = (data.toolResults ??
+              streamedTools) as unknown as Record<string, unknown>[];
+
+            if (draftInserted) {
+              updateDraftBubble(finalText, finalTools, resolvedConvId);
+            } else {
+              const assistantMsg = createOptimisticMessage({
+                conversationId: resolvedConvId,
+                senderType: "assistant",
+                body: finalText,
+                toolResults: finalTools,
+              });
+              setMessages((prev) => [...prev, assistantMsg]);
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const frames = buffer.split("\n\n");
+            buffer = frames.pop() ?? "";
+
+            for (const frame of frames) {
+              const lines = frame
+                .split("\n")
+                .filter((line) => line.startsWith("data:"))
+                .map((line) => line.slice(5).trim());
+              if (lines.length === 0) continue;
+
+              let evt: Record<string, unknown>;
+              try {
+                evt = JSON.parse(lines.join("\n")) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+
+              const evtType = evt.type as string | undefined;
+              if (evtType === "status" && typeof evt.stage === "string") {
+                setStreamStage(`${evt.stage}...`);
+              } else if (evtType === "reset") {
+                accumulatedText = "";
+                if (draftInserted) {
+                  updateDraftBubble("", streamedTools, activeConvIdForDraft);
+                }
+              } else if (evtType === "tools" && Array.isArray(evt.toolResults)) {
+                streamedTools = evt.toolResults as Record<string, unknown>[];
+                if (draftInserted) {
+                  updateDraftBubble(
+                    accumulatedText,
+                    streamedTools,
+                    activeConvIdForDraft
+                  );
+                }
+              } else if (evtType === "token" && typeof evt.delta === "string") {
+                accumulatedText += evt.delta;
+                updateDraftBubble(
+                  accumulatedText,
+                  streamedTools,
+                  activeConvIdForDraft
+                );
+              } else if (evtType === "done") {
+                applyDonePayload(
+                  evt as {
+                    conversationId?: string;
+                    conversation?: Conversation;
+                    replyText?: string;
+                    toolResults?: ChatToolResultView[];
+                    knowledgeCitations?: string[];
+                  }
+                );
+              } else if (evtType === "error") {
+                finished = true;
+                if (draftInserted && !accumulatedText) {
+                  setMessages((prev) => prev.filter((m) => m.id !== draftId));
+                }
+                setFailedPrompt(trimmed);
+                setError(
+                  typeof evt.error === "string"
+                    ? evt.error
+                    : "Assistant request failed. Please try again."
+                );
+              }
+            }
+          }
+
+          if (!finished && !accumulatedText) {
+            setFailedPrompt(trimmed);
+            setError("Assistant stream closed unexpectedly. Please retry.");
+          }
+          return;
+        }
+
+        // Standard JSON response fallback
+        const data = (await response.json()) as {
+          conversationId?: string;
+          conversation?: Conversation;
+          replyText?: string;
+          toolResults?: ChatToolResultView[];
+          knowledgeCitations?: string[];
+          error?: string;
+        };
+
+        if (!data?.replyText) {
+          setFailedPrompt(trimmed);
+          setError(data?.error ?? "Assistant request failed. Please try again.");
+          return;
+        }
+
+        const resolvedConvId =
+          data.conversationId ?? activeConversationId ?? "";
+        if (!activeConversationId && resolvedConvId) {
+          setActiveConversationId(resolvedConvId);
+        }
+        if (resolvedConvId) {
+          upsertConversationSummary(data.conversation, resolvedConvId);
+        }
+
+        setLastCitations(data.knowledgeCitations ?? []);
+
+        const assistantMsg = createOptimisticMessage({
+          conversationId: resolvedConvId,
+          senderType: "assistant",
+          body: data.replyText,
+          toolResults: (data.toolResults ?? []) as unknown as Record<
+            string,
+            unknown
+          >[],
+        });
+        setMessages((prev) => [...prev, assistantMsg]);
+        startStreamingReveal(assistantMsg.id, data.replyText);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          if (draftInserted && !accumulatedText) {
+            setMessages((prev) => prev.filter((m) => m.id !== draftId));
+          }
+          setFailedPrompt(trimmed);
+          return;
+        }
         setFailedPrompt(trimmed);
-        return;
-      }
-
-      if (!result.ok || !result.data?.replyText) {
-        setFailedPrompt(trimmed);
-        setError(result.error ?? "Assistant request failed. Please try again.");
-        return;
-      }
-
-      if (!activeConversationId && result.data.conversationId) {
-        setActiveConversationId(result.data.conversationId);
-      }
-
-      setLastCitations(result.data.knowledgeCitations ?? []);
-
-      const assistantMsg = createOptimisticMessage({
-        conversationId:
-          result.data.conversationId ?? activeConversationId ?? "",
-        senderType: "assistant",
-        body: result.data.replyText,
-        toolResults: (result.data.toolResults ?? []) as unknown as Record<
-          string,
-          unknown
-        >[],
-      });
-      setMessages((prev) => [...prev, assistantMsg]);
-      startStreamingReveal(assistantMsg.id, result.data.replyText);
-
-      const convResult = await safeFetchJson<{ conversations?: Conversation[] }>(
-        "/api/assistant/conversations"
-      );
-      if (convResult.ok && convResult.data?.conversations) {
-        setConversations(convResult.data.conversations);
+        setError("Network connection interrupted. Please retry.");
+      } finally {
+        abortControllerRef.current = null;
+        setSending(false);
       }
     },
     [activeConversationId, sending, startStreamingReveal, stopStreamingEffect]
@@ -856,7 +1067,7 @@ export function AssistantChatClient({
               <div className="animate-aspread-scale flex items-center justify-between gap-3 rounded-2xl border border-[#313131] bg-[#222222] px-4 py-3">
                 <div className="flex items-center gap-2.5">
                   <span className="h-2 w-2 rounded-full bg-blue-400 animate-pulse" />
-                  <span className="body-5 text-neutral-200">Thinking...</span>
+                  <span className="body-5 text-neutral-200">{streamStage}</span>
                 </div>
                 <Button
                   type="button"

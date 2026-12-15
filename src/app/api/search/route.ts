@@ -4,9 +4,11 @@ import { getProtectedRouteContext } from "@/lib/db/server-context";
 import { listOrganizationTeamOptions } from "@/lib/db/team-lookup";
 import { enforceRateLimit } from "@/lib/http/rate-limit";
 import { apiErrorResponse } from "@/lib/http/responses";
-import { listLeads } from "@/lib/services/leads";
-import { listProjects } from "@/lib/services/projects";
-import { listTasks } from "@/lib/services/tasks";
+import {
+  buildServerTimingHeader,
+  createCorrelationId,
+  recordPerfSample,
+} from "@/lib/perf/metrics";
 
 export interface GlobalSearchResultItem {
   id: string;
@@ -17,6 +19,8 @@ export interface GlobalSearchResultItem {
 }
 
 export async function GET(request: Request) {
+  const t0 = performance.now();
+  const requestId = createCorrelationId("search");
   try {
     const { actor, db } = await getProtectedRouteContext();
     enforceRateLimit(`search:${actor.userId}`, 45, 60_000);
@@ -27,14 +31,64 @@ export async function GET(request: Request) {
       return NextResponse.json({ results: [] });
     }
 
-    const [projects, tasks, team, leads] = await Promise.all([
-      listProjects(db, actor).catch(() => []),
-      listTasks(db, actor).catch(() => []),
+    const dbT0 = performance.now();
+    const isManagerUp =
+      actor.role === "owner" ||
+      actor.role === "admin" ||
+      actor.role === "manager";
+
+    const [projRes, taskRes, team, leadsRes] = await Promise.all([
+      hasPermission(actor.role, "projects:read")
+        ? db
+            .from("projects")
+            .select("id, name, client_name")
+            .eq("organization_id", actor.organizationId)
+            .limit(40)
+        : Promise.resolve({ data: [] }),
+      hasPermission(actor.role, "tasks:read")
+        ? isManagerUp
+          ? db
+              .from("tasks")
+              .select("id, title, status, blocker_reason")
+              .eq("organization_id", actor.organizationId)
+              .limit(60)
+          : db
+              .from("tasks")
+              .select("id, title, status, blocker_reason, primary_assignee_id, created_by")
+              .eq("organization_id", actor.organizationId)
+              .or(
+                `primary_assignee_id.eq.${actor.userId},created_by.eq.${actor.userId}`
+              )
+              .limit(60)
+        : Promise.resolve({ data: [] }),
       listOrganizationTeamOptions(db, actor.organizationId).catch(() => []),
       hasPermission(actor.role, "clients:read")
-        ? listLeads(db, actor).catch(() => [])
-        : Promise.resolve([]),
+        ? db
+            .from("client_leads")
+            .select("id, company_name, contact_name, status")
+            .eq("organization_id", actor.organizationId)
+            .limit(40)
+        : Promise.resolve({ data: [] }),
     ]);
+    const dbMs = performance.now() - dbT0;
+
+    const projects = (projRes.data ?? []) as Array<{
+      id: string;
+      name: string;
+      client_name: string | null;
+    }>;
+    const tasks = (taskRes.data ?? []) as Array<{
+      id: string;
+      title: string;
+      status: string;
+      blocker_reason: string | null;
+    }>;
+    const leads = (leadsRes.data ?? []) as Array<{
+      id: string;
+      company_name: string;
+      contact_name: string;
+      status: string;
+    }>;
 
     const results: GlobalSearchResultItem[] = [];
 
@@ -102,7 +156,28 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({ results: results.slice(0, 12) });
+    const totalMs = performance.now() - t0;
+    recordPerfSample({
+      requestId,
+      category: "api",
+      operation: "search",
+      durationMs: totalMs,
+      dbMs,
+      ok: true,
+    });
+
+    return NextResponse.json(
+      { results: results.slice(0, 12) },
+      {
+        headers: {
+          "X-Request-Id": requestId,
+          "Server-Timing": buildServerTimingHeader([
+            { name: "db", durMs: dbMs },
+            { name: "total", durMs: totalMs },
+          ]),
+        },
+      }
+    );
   } catch (error) {
     return apiErrorResponse(error);
   }

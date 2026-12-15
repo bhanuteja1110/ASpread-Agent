@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isOverdue } from "@/lib/domain/dates";
+import { createCorrelationId, recordPerfSample } from "@/lib/perf/metrics";
 import type {
   ActionLog,
   Approval,
@@ -78,6 +79,7 @@ export async function getOverviewSnapshot(
   db: SupabaseClient,
   actor: AuthenticatedActor
 ): Promise<OverviewSnapshot> {
+  const t0 = performance.now();
   const isManagerUp =
     actor.role === "owner" ||
     actor.role === "admin" ||
@@ -96,12 +98,16 @@ export async function getOverviewSnapshot(
   ] = await Promise.all([
     db
       .from("projects")
-      .select("*")
+      .select(
+        "id, organization_id, name, client_name, owner_user_id, status, start_date, deadline_at, created_by, created_at, updated_at"
+      )
       .eq("organization_id", actor.organizationId)
       .order("deadline_at", { ascending: true, nullsFirst: false }),
     db
       .from("tasks")
-      .select("*")
+      .select(
+        "id, organization_id, project_id, title, status, priority, primary_assignee_id, created_by, due_at, completed_at, blocker_reason, created_at, updated_at"
+      )
       .eq("organization_id", actor.organizationId)
       .order("due_at", { ascending: true, nullsFirst: false }),
     isManagerUp
@@ -122,13 +128,17 @@ export async function getOverviewSnapshot(
     isManagerUp
       ? db
           .from("action_logs")
-          .select("*")
+          .select(
+            "id, organization_id, actor_user_id, actor_channel, action_name, entity_type, entity_id, status, created_at"
+          )
           .eq("organization_id", actor.organizationId)
           .order("created_at", { ascending: false })
           .limit(12)
       : db
           .from("action_logs")
-          .select("*")
+          .select(
+            "id, organization_id, actor_user_id, actor_channel, action_name, entity_type, entity_id, status, created_at"
+          )
           .eq("organization_id", actor.organizationId)
           .eq("actor_user_id", actor.userId)
           .order("created_at", { ascending: false })
@@ -136,26 +146,32 @@ export async function getOverviewSnapshot(
     actor.role === "owner" || actor.role === "admin"
       ? db
           .from("approvals")
-          .select("*")
+          .select(
+            "id, organization_id, action_type, title, description, requested_by, status, created_at"
+          )
           .eq("organization_id", actor.organizationId)
           .eq("status", "pending")
           .order("created_at", { ascending: false })
       : db
           .from("approvals")
-          .select("*")
+          .select(
+            "id, organization_id, action_type, title, description, requested_by, status, created_at"
+          )
           .eq("organization_id", actor.organizationId)
           .eq("status", "pending")
           .eq("requested_by", actor.userId)
           .order("created_at", { ascending: false }),
     db
       .from("automation_configs")
-      .select("*")
+      .select(
+        "id, organization_id, workflow_code, name, trigger_type, schedule_label, is_enabled, last_run_at, last_status"
+      )
       .eq("organization_id", actor.organizationId)
       .order("workflow_code", { ascending: true }),
     isManagerUp
       ? db
           .from("automation_runs")
-          .select("*")
+          .select("id, workflow_code, status, created_at")
           .eq("organization_id", actor.organizationId)
           .order("created_at", { ascending: false })
           .limit(10)
@@ -267,6 +283,14 @@ export async function getOverviewSnapshot(
   const enabledWorkflows = autoConfigs.filter((c) => c.is_enabled).length;
   const recentFailures = autoRuns.filter((r) => r.status === "failed").length;
   const lastRunAt = autoRuns[0]?.created_at ?? null;
+
+  recordPerfSample({
+    requestId: createCorrelationId("ov"),
+    category: "db",
+    operation: "overview_snapshot",
+    durationMs: performance.now() - t0,
+    ok: true,
+  });
 
   return {
     metrics: {

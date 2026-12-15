@@ -1,7 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { AuthError, requireAuthenticatedActor } from "@/lib/auth/session";
+import {
+  AuthError,
+  getCachedServerSupabaseClient,
+  requireAuthenticatedActor,
+} from "@/lib/auth/session";
 import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
-import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import type { AuthenticatedActor, PermissionKey } from "@/lib/domain/types";
 
 export async function getProtectedRouteContext(
@@ -12,7 +15,7 @@ export async function getProtectedRouteContext(
   adminDb: SupabaseClient;
 }> {
   const actor = await requireAuthenticatedActor(permission);
-  const serverDb = await createSupabaseServerClient();
+  const serverDb = await getCachedServerSupabaseClient();
   const adminDb = createSupabaseAdminClient();
   const db = serverDb ?? adminDb;
 

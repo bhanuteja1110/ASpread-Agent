@@ -33,18 +33,22 @@ async function assertAuthorizedConversation(
 export async function loadAuthorizedConversationMessages(
   db: SupabaseClient,
   actor: AuthenticatedActor,
-  conversationId: string
+  conversationId: string,
+  limit = 80
 ) {
   await assertAuthorizedConversation(db, actor, conversationId);
   const { data: msgRows, error } = await db
     .from("messages")
-    .select("*")
+    .select(
+      "id, organization_id, conversation_id, sender_type, sender_user_id, body, tool_calls, tool_results, external_message_id, created_at"
+    )
     .eq("conversation_id", conversationId)
     .eq("organization_id", actor.organizationId)
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: false })
+    .limit(limit);
 
   if (error) throw new Error(error.message);
-  return msgRows ?? [];
+  return [...(msgRows ?? [])].reverse();
 }
 
 export async function GET(request: Request) {
@@ -55,7 +59,9 @@ export async function GET(request: Request) {
 
     let convQuery = db
       .from("conversations")
-      .select("*")
+      .select(
+        "id, organization_id, channel, user_id, telegram_contact_id, title, last_message_at, created_at, updated_at"
+      )
       .eq("organization_id", actor.organizationId)
       .order("last_message_at", { ascending: false })
       .limit(25);

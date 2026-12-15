@@ -1,3 +1,4 @@
+import * as React from "react";
 import { createSupabaseServerClient } from "@/lib/db/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/db/supabase-admin";
 import type { AuthenticatedActor, MemberRole } from "@/lib/domain/types";
@@ -13,12 +14,19 @@ export class AuthError extends Error {
   }
 }
 
-/**
- * Resolves the authenticated actor strictly from Supabase Auth getUser()
- * and database membership records. Never trusts client-supplied IDs or roles.
- */
-export async function getAuthenticatedActor(): Promise<AuthenticatedActor | null> {
-  const supabase = await createSupabaseServerClient();
+type ReactCacheWrapper = <T extends (...args: never[]) => unknown>(fn: T) => T;
+const withRequestCache: ReactCacheWrapper =
+  typeof (React as { cache?: ReactCacheWrapper }).cache === "function"
+    ? (React as { cache: ReactCacheWrapper }).cache
+    : (fn) => fn;
+
+/** Request-scoped Supabase client memoization avoids recreating SSR cookie clients across layout + page. */
+export const getCachedServerSupabaseClient = withRequestCache(async () =>
+  createSupabaseServerClient()
+);
+
+async function resolveAuthenticatedActorUncached(): Promise<AuthenticatedActor | null> {
+  const supabase = await getCachedServerSupabaseClient();
   if (!supabase) {
     return null;
   }
@@ -72,6 +80,14 @@ export async function getAuthenticatedActor(): Promise<AuthenticatedActor | null
     channel: "web",
   };
 }
+
+/**
+ * Resolves the authenticated actor strictly from Supabase Auth getUser()
+ * and database membership records, deduplicated once per RSC/API request.
+ */
+export const getAuthenticatedActor = withRequestCache(
+  resolveAuthenticatedActorUncached
+);
 
 export async function requireAuthenticatedActor(
   permission?: PermissionKey
