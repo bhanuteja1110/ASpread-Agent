@@ -133,8 +133,10 @@ export async function POST(request: Request) {
             ? env.anthropicModel
             : env.aiProvider === "gemini"
               ? env.geminiModel
-              : "deterministic-mock-v1",
-      whatsapp_enabled: env.whatsappLiveConfigured,
+              : env.aiProvider === "nvidia"
+                ? env.nvidiaModel
+                : "deterministic-mock-v1",
+      whatsapp_enabled: env.whatsappOutboundConfigured,
       whatsapp_phone_number_id: env.whatsappPhoneNumberId || null,
       whatsapp_business_account_id: env.whatsappBusinessAccountId || null,
       whatsapp_default_template: "aspread_task_notification",

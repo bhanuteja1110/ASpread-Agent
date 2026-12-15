@@ -10,7 +10,7 @@ ASpread AI is an internal AI Operations Assistant built for ASpread Studio. It e
 
 - **Trusted Boundary**: Next.js 16 App Router Server Components and API Route Handlers (`src/app/api/**`) enforce authentication, RBAC, Zod validation, idempotency, and audit logging. The browser never calls privileged database mutations or AI tools directly.
 - **Database & Security**: Supabase PostgreSQL with 23 operational and audit tables (`supabase/migrations/`), Row Level Security (`RLS`) enabled on all exposed tables, least-privilege `GRANT`s, private schema `SECURITY DEFINER` helpers, UTC storage (`timestamptz`), and `Asia/Kolkata` display formatting.
-- **AI Orchestration**: Configurable LLM provider (`mock`, `openai`, `anthropic`, `gemini`) executing 14 typed backend tools (`src/lib/tools/`) with per-call DB permission verification and mandatory owner approval gates for quotations, discounts, financial commitments, marketing campaigns, permanent deletions, and permission changes.
+- **AI Orchestration**: Configurable LLM provider (`mock`, `openai`, `anthropic`, `gemini`, `nvidia`) executing 14 typed backend tools (`src/lib/tools/`) with per-call DB permission verification and mandatory owner approval gates for quotations, discounts, financial commitments, marketing campaigns, permanent deletions, and permission changes.
 - **WhatsApp Cloud API**: Official Meta Graph API client (`src/lib/whatsapp/`) with raw-body `X-Hub-Signature-256` verification, `GET` webhook challenge verification, 24-hour messaging window + approved template enforcement, verified employee phone checks, replay deduplication, and explicitly labeled development mock mode.
 - **n8n Automations**: 8 exportable workflows (`SAI-01` through `SAI-08` in `n8n/workflows/`) calling HMAC-signed Next.js endpoints (`/api/internal/n8n/*`) with 5-minute replay protection and idempotency keys.
 
@@ -52,7 +52,7 @@ tests/                             # Vitest unit, integration, and permission te
 - Node.js `v22+` and npm `10+`
 - Supabase project (hosted or local via Supabase CLI + Docker)
 - Optional for live external integrations:
-  - LLM API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `GEMINI_API_KEY`), or leave `AI_PROVIDER=mock` for deterministic local tool orchestration
+  - LLM API key (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, or `NVIDIA_API_KEY`), or leave `AI_PROVIDER=mock` for deterministic local tool orchestration
   - Meta WhatsApp Business Cloud API credentials (or leave `WHATSAPP_DEV_MOCK=true` for explicitly labeled mock mode)
   - Self-hosted or cloud n8n instance
 

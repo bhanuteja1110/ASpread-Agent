@@ -195,6 +195,7 @@ export function SettingsClient({
                   }
                 >
                   <option value="mock">Mock (Deterministic Planner)</option>
+                  <option value="nvidia">NVIDIA NIM</option>
                   <option value="openai">OpenAI</option>
                   <option value="anthropic">Anthropic</option>
                   <option value="gemini">Google Gemini</option>

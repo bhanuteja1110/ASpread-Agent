@@ -371,7 +371,7 @@ export interface AutomationRun {
 export interface BusinessSettings {
   id: string;
   organization_id: string;
-  ai_provider: "mock" | "openai" | "anthropic" | "gemini";
+  ai_provider: "mock" | "openai" | "anthropic" | "gemini" | "nvidia";
   ai_model: string;
   whatsapp_enabled: boolean;
   whatsapp_phone_number_id: string | null;

@@ -209,7 +209,7 @@ export const approvalDecisionSchema = z.object({
 
 export const updateBusinessSettingsSchema = z.object({
   organizationName: z.string().trim().min(2).max(120).optional(),
-  aiProvider: z.enum(["mock", "openai", "anthropic", "gemini"]).optional(),
+  aiProvider: z.enum(["mock", "openai", "anthropic", "gemini", "nvidia"]).optional(),
   aiModel: z.string().trim().min(2).max(120).optional(),
   whatsappEnabled: z.boolean().optional(),
   whatsappPhoneNumberId: z.string().trim().max(100).optional().nullable(),

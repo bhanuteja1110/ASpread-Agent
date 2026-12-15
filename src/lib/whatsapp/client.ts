@@ -163,7 +163,7 @@ export async function sendWhatsAppMessage(
   }
 
   // Development Mock Mode (never claims live Meta transmission)
-  if (!env.whatsappLiveConfigured) {
+  if (!env.whatsappOutboundConfigured) {
     if (!env.whatsappDevMock) {
       const errMsg =
         "WhatsApp Cloud API credentials are missing and WHATSAPP_DEV_MOCK is disabled.";

@@ -1,4 +1,9 @@
-export type AIProviderName = "mock" | "openai" | "anthropic" | "gemini";
+export type AIProviderName =
+  | "mock"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "nvidia";
 
 export interface PublicEnvConfig {
   appUrl: string;
@@ -13,11 +18,15 @@ export interface ServerEnvConfig extends PublicEnvConfig {
   aiProvider: AIProviderName;
   aiProviderConfigured: boolean;
   openaiApiKey: string;
+  openaiBaseUrl: string;
   openaiModel: string;
   anthropicApiKey: string;
   anthropicModel: string;
   geminiApiKey: string;
   geminiModel: string;
+  nvidiaApiKey: string;
+  nvidiaBaseUrl: string;
+  nvidiaModel: string;
   whatsappApiVersion: string;
   whatsappPhoneNumberId: string;
   whatsappBusinessAccountId: string;
@@ -25,6 +34,7 @@ export interface ServerEnvConfig extends PublicEnvConfig {
   whatsappVerifyToken: string;
   whatsappAppSecret: string;
   whatsappDevMock: boolean;
+  whatsappOutboundConfigured: boolean;
   whatsappLiveConfigured: boolean;
   n8nInternalWebhookSecret: string;
   n8nBaseUrl: string;
@@ -41,6 +51,7 @@ export interface IntegrationHealthSnapshot {
   aiProvider: AIProviderName;
   aiProviderConfigured: boolean;
   aiModel: string;
+  whatsappOutboundConfigured: boolean;
   whatsappLiveConfigured: boolean;
   whatsappMockMode: boolean;
   whatsappWebhookVerifyConfigured: boolean;
@@ -95,22 +106,32 @@ export function getServerEnv(): ServerEnvConfig {
   const aiProvider: AIProviderName =
     rawProvider === "openai" ||
     rawProvider === "anthropic" ||
-    rawProvider === "gemini"
+    rawProvider === "gemini" ||
+    rawProvider === "nvidia"
       ? rawProvider
       : "mock";
 
   const openaiApiKey = cleanEnv(process.env.OPENAI_API_KEY);
+  const openaiBaseUrl = cleanEnv(process.env.OPENAI_BASE_URL);
   const openaiModel = cleanEnv(process.env.OPENAI_MODEL) || "gpt-4o-mini";
   const anthropicApiKey = cleanEnv(process.env.ANTHROPIC_API_KEY);
   const anthropicModel =
     cleanEnv(process.env.ANTHROPIC_MODEL) || "claude-3-7-sonnet-latest";
   const geminiApiKey = cleanEnv(process.env.GEMINI_API_KEY);
   const geminiModel = cleanEnv(process.env.GEMINI_MODEL) || "gemini-2.5-flash";
+  const nvidiaApiKey = cleanEnv(process.env.NVIDIA_API_KEY);
+  const nvidiaBaseUrl =
+    cleanEnv(process.env.NVIDIA_BASE_URL) ||
+    "https://integrate.api.nvidia.com/v1";
+  const nvidiaModel =
+    cleanEnv(process.env.NVIDIA_MODEL) ||
+    "nvidia/nemotron-3-ultra-550b-a55b";
 
   const aiProviderConfigured =
     (aiProvider === "openai" && !isPlaceholder(openaiApiKey)) ||
     (aiProvider === "anthropic" && !isPlaceholder(anthropicApiKey)) ||
-    (aiProvider === "gemini" && !isPlaceholder(geminiApiKey));
+    (aiProvider === "gemini" && !isPlaceholder(geminiApiKey)) ||
+    (aiProvider === "nvidia" && !isPlaceholder(nvidiaApiKey));
 
   const whatsappApiVersion =
     cleanEnv(process.env.WHATSAPP_API_VERSION) || "v22.0";
@@ -124,10 +145,12 @@ export function getServerEnv(): ServerEnvConfig {
   const whatsappDevMock =
     cleanEnv(process.env.WHATSAPP_DEV_MOCK).toLowerCase() !== "false";
 
-  const whatsappLiveConfigured =
+  const whatsappOutboundConfigured =
     !isPlaceholder(whatsappPhoneNumberId) &&
-    !isPlaceholder(whatsappAccessToken) &&
-    !isPlaceholder(whatsappAppSecret);
+    !isPlaceholder(whatsappAccessToken);
+
+  const whatsappLiveConfigured =
+    whatsappOutboundConfigured && !isPlaceholder(whatsappAppSecret);
 
   const n8nInternalWebhookSecret = cleanEnv(
     process.env.N8N_INTERNAL_WEBHOOK_SECRET
@@ -147,11 +170,15 @@ export function getServerEnv(): ServerEnvConfig {
     aiProvider,
     aiProviderConfigured,
     openaiApiKey,
+    openaiBaseUrl,
     openaiModel,
     anthropicApiKey,
     anthropicModel,
     geminiApiKey,
     geminiModel,
+    nvidiaApiKey,
+    nvidiaBaseUrl,
+    nvidiaModel,
     whatsappApiVersion,
     whatsappPhoneNumberId,
     whatsappBusinessAccountId,
@@ -159,6 +186,7 @@ export function getServerEnv(): ServerEnvConfig {
     whatsappVerifyToken,
     whatsappAppSecret,
     whatsappDevMock,
+    whatsappOutboundConfigured,
     whatsappLiveConfigured,
     n8nInternalWebhookSecret,
     n8nBaseUrl,
@@ -179,7 +207,9 @@ export function getIntegrationHealth(): IntegrationHealthSnapshot {
         ? env.anthropicModel
         : env.aiProvider === "gemini"
           ? env.geminiModel
-          : "deterministic-mock-v1";
+          : env.aiProvider === "nvidia"
+            ? env.nvidiaModel
+            : "deterministic-mock-v1";
 
   return {
     supabaseConfigured: env.supabaseConfigured,
@@ -187,8 +217,9 @@ export function getIntegrationHealth(): IntegrationHealthSnapshot {
     aiProvider: env.aiProvider,
     aiProviderConfigured: env.aiProviderConfigured,
     aiModel,
+    whatsappOutboundConfigured: env.whatsappOutboundConfigured,
     whatsappLiveConfigured: env.whatsappLiveConfigured,
-    whatsappMockMode: !env.whatsappLiveConfigured && env.whatsappDevMock,
+    whatsappMockMode: !env.whatsappOutboundConfigured && env.whatsappDevMock,
     whatsappWebhookVerifyConfigured: !isPlaceholder(env.whatsappVerifyToken),
     n8nConfigured: env.n8nConfigured,
     timezone: env.appTimezone,

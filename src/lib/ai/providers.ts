@@ -341,7 +341,8 @@ export async function runProviderTurn(
     params.provider === "mock" ||
     (params.provider === "openai" && !env.openaiApiKey) ||
     (params.provider === "anthropic" && !env.anthropicApiKey) ||
-    (params.provider === "gemini" && !env.geminiApiKey)
+    (params.provider === "gemini" && !env.geminiApiKey) ||
+    (params.provider === "nvidia" && !env.nvidiaApiKey)
   ) {
     if (params.priorToolResults && params.priorToolResults.length > 0) {
       return {
@@ -356,8 +357,14 @@ export async function runProviderTurn(
     };
   }
 
-  if (params.provider === "openai") {
-    const client = new OpenAI({ apiKey: env.openaiApiKey });
+  if (params.provider === "openai" || params.provider === "nvidia") {
+    const isNvidia = params.provider === "nvidia";
+    const client = new OpenAI({
+      apiKey: isNvidia ? env.nvidiaApiKey : env.openaiApiKey,
+      baseURL: isNvidia
+        ? env.nvidiaBaseUrl
+        : env.openaiBaseUrl || undefined,
+    });
     const messages: OpenAI.ChatCompletionMessageParam[] = [
       { role: "system", content: params.systemPrompt },
       ...params.history.map((m) => ({
@@ -377,7 +384,8 @@ export async function runProviderTurn(
     }
 
     const completion = await client.chat.completions.create({
-      model: params.model || env.openaiModel,
+      model:
+        params.model || (isNvidia ? env.nvidiaModel : env.openaiModel),
       temperature: 0.2,
       messages,
       tools:

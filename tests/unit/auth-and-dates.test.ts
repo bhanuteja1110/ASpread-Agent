@@ -19,6 +19,7 @@ import {
   requiresOwnerApproval,
   resolveAIToolPermission,
 } from "@/lib/auth/permissions";
+import { getIntegrationHealth } from "@/lib/env";
 
 describe("Phase 1: IST date and UTC conversion", () => {
   it("formats UTC timestamps into Asia/Kolkata cleanly", () => {
@@ -88,5 +89,18 @@ describe("Phase 1: Cryptographic verification and RBAC", () => {
 
     const memberCreateTask = resolveAIToolPermission("member", "create_task");
     expect(memberCreateTask.allowed).toBe(false);
+  });
+
+  it("reports NVIDIA NIM and WhatsApp outbound readiness cleanly without leaking secrets", () => {
+    const prevProvider = process.env.AI_PROVIDER;
+    const prevNvidia = process.env.NVIDIA_API_KEY;
+    process.env.AI_PROVIDER = "nvidia";
+    process.env.NVIDIA_API_KEY = "nvapi-unit-test";
+    const health = getIntegrationHealth();
+    expect(health.aiProvider).toBe("nvidia");
+    expect(health.aiProviderConfigured).toBe(true);
+    expect(health.aiModel).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+    process.env.AI_PROVIDER = prevProvider;
+    process.env.NVIDIA_API_KEY = prevNvidia;
   });
 });

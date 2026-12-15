@@ -124,15 +124,26 @@ export async function runAssistantTurn(params: {
   const hasKeyForRequested =
     (requestedProvider === "openai" && Boolean(env.openaiApiKey)) ||
     (requestedProvider === "anthropic" && Boolean(env.anthropicApiKey)) ||
-    (requestedProvider === "gemini" && Boolean(env.geminiApiKey));
+    (requestedProvider === "gemini" && Boolean(env.geminiApiKey)) ||
+    (requestedProvider === "nvidia" && Boolean(env.nvidiaApiKey));
 
   const providerUsed: AIProviderName = hasKeyForRequested
     ? requestedProvider
     : "mock";
+  const defaultModel =
+    providerUsed === "nvidia"
+      ? env.nvidiaModel
+      : providerUsed === "anthropic"
+        ? env.anthropicModel
+        : providerUsed === "gemini"
+          ? env.geminiModel
+          : providerUsed === "openai"
+            ? env.openaiModel
+            : "deterministic-mock-v1";
   const modelUsed =
     providerUsed === "mock"
       ? "deterministic-mock-v1"
-      : (settings?.ai_model as string | undefined) || env.openaiModel;
+      : (settings?.ai_model as string | undefined) || defaultModel;
 
   const systemPrompt = buildSystemPrompt(actor);
 
