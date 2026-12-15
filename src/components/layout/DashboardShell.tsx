@@ -322,11 +322,20 @@ export function DashboardShell({
     router.push(href);
   }
 
+  const isFixedWorkspace = pathname === "/assistant";
+
   return (
     <ToastProvider>
-      <div className="min-h-screen bg-[#181818] text-white">
+      <div
+        className={cn(
+          "bg-[#181818] text-white",
+          isFixedWorkspace
+            ? "flex h-[100dvh] flex-col overflow-hidden"
+            : "min-h-screen"
+        )}
+      >
         {/* Mobile Top Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#313131] bg-[#181818]/90 px-4 py-3 backdrop-blur-md lg:hidden">
+        <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between border-b border-[#313131] bg-[#181818]/90 px-4 py-3 backdrop-blur-md lg:hidden">
           <div className="flex min-w-0 items-center gap-2.5">
             <Link href="/" className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-blue-500/40 bg-blue-600/20 text-blue-400">
@@ -460,7 +469,12 @@ export function DashboardShell({
           </div>
         ) : null}
 
-        <div className="mx-auto flex max-w-[1440px] gap-4 p-3 sm:p-4 lg:gap-5 lg:p-6">
+        <div
+          className={cn(
+            "mx-auto flex w-full max-w-[1440px] gap-4 p-3 sm:p-4 lg:gap-5 lg:p-6",
+            isFixedWorkspace && "min-h-0 flex-1 overflow-hidden"
+          )}
+        >
           {/* Desktop Collapsible Floating Sidebar */}
           <aside
             className={cn(
@@ -468,7 +482,14 @@ export function DashboardShell({
               collapsed ? "w-[76px]" : "w-64"
             )}
           >
-            <div className="sticky top-6 flex h-[calc(100vh-3rem)] flex-col justify-between rounded-2xl border border-[#313131] bg-[#1F1F1F] p-3">
+            <div
+              className={cn(
+                "flex flex-col justify-between rounded-2xl border border-[#313131] bg-[#1F1F1F] p-3",
+                isFixedWorkspace
+                  ? "h-full"
+                  : "sticky top-6 h-[calc(100vh-3rem)]"
+              )}
+            >
               <div className="space-y-5">
                 <div
                   className={cn(
@@ -621,9 +642,16 @@ export function DashboardShell({
           </aside>
 
           {/* Main Workspace Column */}
-          <div className="min-w-0 flex-1 space-y-5">
+          <div
+            className={cn(
+              "min-w-0 flex-1",
+              isFixedWorkspace
+                ? "flex min-h-0 flex-col gap-5 overflow-hidden"
+                : "space-y-5"
+            )}
+          >
             {/* Compact Sticky Top Utility Bar (Desktop & Tablet) */}
-            <div className="sticky top-4 z-20 hidden items-center justify-between gap-3 rounded-2xl border border-[#313131] bg-[#1F1F1F]/90 px-4 py-2.5 backdrop-blur-md lg:flex">
+            <div className="sticky top-4 z-20 hidden shrink-0 items-center justify-between gap-3 rounded-2xl border border-[#313131] bg-[#1F1F1F]/90 px-4 py-2.5 backdrop-blur-md lg:flex">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="caption-4 text-neutral-400">
                   {actor.organizationName}
@@ -739,7 +767,12 @@ export function DashboardShell({
 
             <main
               id="main-content"
-              className="min-w-0 space-y-6 animate-aspread-enter"
+              className={cn(
+                "min-w-0 animate-aspread-enter",
+                isFixedWorkspace
+                  ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+                  : "space-y-6"
+              )}
             >
               {children}
             </main>

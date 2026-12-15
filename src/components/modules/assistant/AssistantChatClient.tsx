@@ -199,7 +199,7 @@ export function AssistantChatClient({
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const threadScrollRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const filteredConversations = useMemo(() => {
@@ -227,10 +227,21 @@ export function AssistantChatClient({
     el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   }, [inputText]);
 
-  // Auto-scroll gently to bottom on new message or stream updates
+  // Auto-scroll only inside the chat message feed so sidebars stay fixed
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const el = threadScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.length, sending]);
+
+  useEffect(() => {
+    const el = threadScrollRef.current;
+    if (!el || streamedChars === 0) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [streamedChars]);
 
   useEffect(() => {
     return () => {
@@ -469,63 +480,75 @@ export function AssistantChatClient({
     return null;
   }, [messages]);
 
-  const historyListContent = (
-    <div className="space-y-3">
-      <div className="relative">
-        <MagnifyingGlass
-          size={14}
-          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
-        />
-        <Input
-          value={historySearch}
-          onChange={(e) => setHistorySearch(e.target.value)}
-          placeholder="Search threads..."
-          className="py-1.5 pl-8 text-xs"
-        />
-      </div>
-
-      {filteredConversations.length === 0 ? (
-        <p className="body-6 py-2 text-neutral-400">
-          {conversations.length === 0
-            ? "No saved chats yet. Start with a command."
-            : "No threads match that filter."}
-        </p>
-      ) : (
-        <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-1">
-          {filteredConversations.map((conv) => {
-            const active = conv.id === activeConversationId;
-            return (
-              <button
-                key={conv.id}
-                type="button"
-                onClick={() => void selectConversation(conv.id)}
-                className={cn(
-                  "w-full rounded-xl border p-2.5 text-left transition-colors duration-200 cursor-pointer",
-                  active
-                    ? "border-blue-500/50 bg-blue-600/15 text-white"
-                    : "border-[#313131] bg-[#272727] text-neutral-300 hover:border-[#404040] hover:text-white"
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="body-5 truncate">{conv.title}</span>
-                  <Badge tone={conv.channel === "telegram" ? "green" : "neutral"}>
-                    {formatLabel(conv.channel)}
-                  </Badge>
-                </div>
-                <p className="caption-5 mt-1 text-neutral-400">
-                  {formatISTDateTime(conv.last_message_at)}
-                </p>
-              </button>
-            );
-          })}
+  function renderHistoryList(bounded: boolean) {
+    return (
+      <div
+        className={cn(
+          "flex flex-col gap-3",
+          bounded && "min-h-0 flex-1 overflow-hidden"
+        )}
+      >
+        <div className="relative shrink-0">
+          <MagnifyingGlass
+            size={14}
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
+          />
+          <Input
+            value={historySearch}
+            onChange={(e) => setHistorySearch(e.target.value)}
+            placeholder="Search threads..."
+            className="py-1.5 pl-8 text-xs"
+          />
         </div>
-      )}
-    </div>
-  );
+
+        {filteredConversations.length === 0 ? (
+          <p className="body-6 py-2 text-neutral-400">
+            {conversations.length === 0
+              ? "No saved chats yet. Start with a command."
+              : "No threads match that filter."}
+          </p>
+        ) : (
+          <div
+            className={cn(
+              "space-y-1.5 overflow-y-auto pr-1",
+              bounded ? "min-h-0 flex-1" : "max-h-[65vh]"
+            )}
+          >
+            {filteredConversations.map((conv) => {
+              const active = conv.id === activeConversationId;
+              return (
+                <button
+                  key={conv.id}
+                  type="button"
+                  onClick={() => void selectConversation(conv.id)}
+                  className={cn(
+                    "w-full rounded-xl border p-2.5 text-left transition-colors duration-200 cursor-pointer",
+                    active
+                      ? "border-blue-500/50 bg-blue-600/15 text-white"
+                      : "border-[#313131] bg-[#272727] text-neutral-300 hover:border-[#404040] hover:text-white"
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="body-5 truncate">{conv.title}</span>
+                    <Badge tone={conv.channel === "telegram" ? "green" : "neutral"}>
+                      {formatLabel(conv.channel)}
+                    </Badge>
+                  </div>
+                  <p className="caption-5 mt-1 text-neutral-400">
+                    {formatISTDateTime(conv.last_message_at)}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="heading-4 text-white">AI Operations Assistant</h1>
@@ -588,21 +611,24 @@ export function AssistantChatClient({
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-4">
-        {/* Desktop Conversation History Sidebar */}
-        <Card className="hidden space-y-3 lg:col-span-1 lg:block">
-          <div className="flex items-center justify-between gap-2">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)] gap-4 lg:grid-cols-4">
+        {/* Desktop Conversation History Sidebar (Fixed independently of chat scroll) */}
+        <Card className="hidden min-h-0 flex-col gap-3 overflow-hidden lg:col-span-1 lg:flex">
+          <div className="flex shrink-0 items-center justify-between gap-2">
             <p className="title-4 text-white">Conversations</p>
             <span className="font-mono text-xs tabular-nums text-neutral-400">
               {conversations.length}
             </span>
           </div>
-          {historyListContent}
+          {renderHistoryList(true)}
         </Card>
 
-        {/* Main Chat Surface */}
-        <Card className="flex min-h-[600px] flex-col justify-between space-y-4 lg:col-span-3">
-          <div className="flex-1 space-y-4 overflow-y-auto pr-1">
+        {/* Main Chat Surface (Only the message list scrolls) */}
+        <Card className="flex min-h-0 flex-col justify-between gap-4 overflow-hidden lg:col-span-3">
+          <div
+            ref={threadScrollRef}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1"
+          >
             {loadingThread ? (
               <div className="space-y-3 py-2">
                 <SkeletonBlock className="h-14 w-3/4" />
@@ -868,91 +894,92 @@ export function AssistantChatClient({
               </div>
             ) : null}
 
-            <div ref={threadEndRef} />
           </div>
 
-          {lastCitations.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#313131] pt-2">
-              <span className="caption-5 inline-flex items-center gap-1 text-neutral-400">
-                <BookOpenText size={13} className="text-blue-400" />
-                Knowledge Sources:
-              </span>
-              {lastCitations.map((doc) => (
-                <Badge key={doc} tone="blue">
-                  {doc}
-                </Badge>
-              ))}
-            </div>
-          ) : null}
-
-          {error ? (
-            <InlineAlert
-              tone="error"
-              message={error}
-              action={
-                failedPrompt ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => void sendMessage(failedPrompt, true)}
-                  >
-                    <ArrowClockwise size={14} />
-                    Retry
-                  </Button>
-                ) : null
-              }
-            />
-          ) : null}
-
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-2 border-t border-[#313131] pt-3"
-          >
-            <Textarea
-              ref={composerRef}
-              rows={2}
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void sendMessage(inputText);
-                }
-              }}
-              placeholder="Type an operations command (text only)..."
-              disabled={sending}
-              className="resize-none"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <span className="caption-5 text-neutral-500">
-                  Enter to send · Shift+Enter for new line
+          <div className="shrink-0 space-y-3">
+            {lastCitations.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#313131] pt-2">
+                <span className="caption-5 inline-flex items-center gap-1 text-neutral-400">
+                  <BookOpenText size={13} className="text-blue-400" />
+                  Knowledge Sources:
                 </span>
-                {inputText.length > 2500 ? (
-                  <span
-                    className={cn(
-                      "caption-5 font-mono tabular-nums",
-                      inputText.length > 3800
-                        ? "text-amber-400"
-                        : "text-neutral-400"
-                    )}
-                  >
-                    {inputText.length}/4000
-                  </span>
-                ) : null}
+                {lastCitations.map((doc) => (
+                  <Badge key={doc} tone="blue">
+                    {doc}
+                  </Badge>
+                ))}
               </div>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                disabled={sending || !inputText.trim()}
-              >
-                <PaperPlaneRight size={15} />
-                {sending ? "Running..." : "Send Message"}
-              </Button>
-            </div>
-          </form>
+            ) : null}
+
+            {error ? (
+              <InlineAlert
+                tone="error"
+                message={error}
+                action={
+                  failedPrompt ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void sendMessage(failedPrompt, true)}
+                    >
+                      <ArrowClockwise size={14} />
+                      Retry
+                    </Button>
+                  ) : null
+                }
+              />
+            ) : null}
+
+            <form
+              onSubmit={handleSubmit}
+              className="space-y-2 border-t border-[#313131] pt-3"
+            >
+              <Textarea
+                ref={composerRef}
+                rows={2}
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void sendMessage(inputText);
+                  }
+                }}
+                placeholder="Type an operations command (text only)..."
+                disabled={sending}
+                className="resize-none"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <span className="caption-5 text-neutral-500">
+                    Enter to send · Shift+Enter for new line
+                  </span>
+                  {inputText.length > 2500 ? (
+                    <span
+                      className={cn(
+                        "caption-5 font-mono tabular-nums",
+                        inputText.length > 3800
+                          ? "text-amber-400"
+                          : "text-neutral-400"
+                      )}
+                    >
+                      {inputText.length}/4000
+                    </span>
+                  ) : null}
+                </div>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={sending || !inputText.trim()}
+                >
+                  <PaperPlaneRight size={15} />
+                  {sending ? "Running..." : "Send Message"}
+                </Button>
+              </div>
+            </form>
+          </div>
         </Card>
       </div>
 
@@ -963,7 +990,7 @@ export function AssistantChatClient({
         title="Conversation History"
         subtitle="Select a saved thread or start a new chat"
       >
-        {historyListContent}
+        {renderHistoryList(false)}
       </SlideOverDrawer>
     </div>
   );
