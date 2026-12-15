@@ -20,7 +20,7 @@ Set `AI_PROVIDER` to one of: `nvidia`, `openai`, `anthropic`, `gemini`, or `mock
 
 | Provider | Required Variables | Official Portal |
 |---|---|---|
-| `nvidia` | `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` (`https://integrate.api.nvidia.com/v1`), `NVIDIA_MODEL` (`nvidia/nemotron-3-ultra-550b-a55b`) | [build.nvidia.com](https://build.nvidia.com/) |
+| `nvidia` | `NVIDIA_API_KEY`, `NVIDIA_BASE_URL` (`https://integrate.api.nvidia.com/v1`), `NVIDIA_MODEL` (`nvidia/nemotron-3.5-super-vl-120b-a12b`) | [build.nvidia.com](https://build.nvidia.com/) |
 | `openai` | `OPENAI_API_KEY`, `OPENAI_MODEL` (optional `OPENAI_BASE_URL`) | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
 | `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) |
 | `gemini` | `GEMINI_API_KEY`, `GEMINI_MODEL` | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |

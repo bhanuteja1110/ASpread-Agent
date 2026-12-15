@@ -39,12 +39,18 @@ import { useToast } from "@/components/ui/overlays";
 
 const ROLES: MemberRole[] = ["admin", "manager", "member"];
 
+const NVIDIA_MODEL_PRESETS: readonly string[] = [
+  "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "qwen/qwen4-35b-a3b",
+];
+
 const DEFAULT_MODEL_BY_PROVIDER: Record<
   BusinessSettings["ai_provider"],
   string
 > = {
   mock: "deterministic-mock-v1",
-  nvidia: "nvidia/nemotron-3-ultra-550b-a55b",
+  nvidia: "nvidia/nemotron-3.5-super-vl-120b-a12b",
   openai: "gpt-4o-mini",
   anthropic: "claude-3-7-sonnet-latest",
   gemini: "gemini-2.5-flash",
@@ -359,6 +365,24 @@ export function SettingsClient({
                   disabled={!canEditSettings}
                   onChange={(e) => setAiModel(e.target.value)}
                 />
+                {aiProvider === "nvidia" && canEditSettings ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {NVIDIA_MODEL_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAiModel(preset)}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${
+                          aiModel === preset
+                            ? "border-[#2f80ed]/60 bg-[#2f80ed]/15 text-[#9bc5ff]"
+                            : "border-neutral-800 bg-neutral-900/60 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200"
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </div>
 

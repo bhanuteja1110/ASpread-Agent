@@ -1,8 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
-import type { AIProviderName } from "@/lib/env";
-import { getServerEnv } from "@/lib/env";
+import {
+  DEFAULT_NVIDIA_MODEL,
+  getServerEnv,
+  type AIProviderName,
+} from "@/lib/env";
 import type { AIToolName } from "@/lib/domain/types";
 import { AI_TOOL_SPECS } from "@/lib/tools/schemas";
 import type { ToolExecutionResult } from "@/lib/tools/executor";
@@ -22,6 +25,131 @@ export interface PlannedToolCall {
 export interface ProviderTurnOutput {
   text: string;
   toolCalls: PlannedToolCall[];
+  modelUsed?: string;
+}
+
+export const NVIDIA_FALLBACK_MODELS: readonly string[] = [
+  DEFAULT_NVIDIA_MODEL,
+  "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "qwen/qwen4-35b-a3b",
+];
+
+const MODEL_COOLDOWN_MS = 5 * 60_000;
+const nvidiaCooldownUntil = new Map<string, number>();
+
+/** Reset NVIDIA fallback cooldown state (intended for unit tests). */
+export function clearProviderModelCooldownsForTest(): void {
+  nvidiaCooldownUntil.clear();
+}
+
+/** Order NVIDIA candidate models so healthy active models precede cooling ones. */
+export function getNvidiaCandidateModels(
+  requestedModel: string,
+  now = Date.now()
+): string[] {
+  const unique = Array.from(
+    new Set([requestedModel.trim(), ...NVIDIA_FALLBACK_MODELS].filter(Boolean))
+  );
+  const active: string[] = [];
+  const cooling: string[] = [];
+  for (const model of unique) {
+    const until = nvidiaCooldownUntil.get(model) ?? 0;
+    if (until > now) {
+      cooling.push(model);
+    } else {
+      if (until > 0) nvidiaCooldownUntil.delete(model);
+      active.push(model);
+    }
+  }
+  return [...active, ...cooling];
+}
+
+function getErrorStatusCode(err: unknown): number | undefined {
+  if (typeof err === "object" && err !== null && "status" in err) {
+    const raw = (err as { status?: unknown }).status;
+    if (typeof raw === "number") return raw;
+  }
+  if (err instanceof Error) {
+    const match = err.message.match(/^\s*(\d{3})\b/);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
+}
+
+/** Identify transient, overloaded, deprecated, or timed-out upstream errors safe for model fallback. */
+export function isRetryableUpstreamError(err: unknown): boolean {
+  const status = getErrorStatusCode(err);
+  if (status === 401 || status === 403) return false;
+  if (status !== undefined && [404, 408, 410, 429, 500, 502, 503, 504].includes(status)) {
+    return true;
+  }
+  if (err instanceof Error) {
+    if (
+      err.name === "AbortError" ||
+      err.name === "TimeoutError" ||
+      err.name === "APIConnectionTimeoutError" ||
+      err.name === "APIConnectionError"
+    ) {
+      return true;
+    }
+    if (
+      /\b(jetstream|service unavailable|bad gateway|gateway timeout|timed out|timeout|aborted|end of life|econnreset|etimedout|rate limit|overloaded)\b/i.test(
+        err.message
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Convert raw upstream provider errors (including embedded JSON blobs) into safe, concise messages. */
+export function formatProviderErrorMessage(
+  provider: AIProviderName,
+  err: unknown,
+  attemptedModels: readonly string[] = []
+): string {
+  const status = getErrorStatusCode(err);
+  const rawMessage = err instanceof Error ? err.message : "LLM provider call failed";
+  let concise = rawMessage;
+
+  const jsonStart = rawMessage.indexOf("{");
+  if (jsonStart >= 0) {
+    const jsonSlice = rawMessage.slice(jsonStart);
+    try {
+      const parsed = JSON.parse(jsonSlice) as {
+        title?: string;
+        detail?: string;
+        error?: { message?: string } | string;
+        message?: string;
+      };
+      const detail =
+        (typeof parsed.detail === "string" && parsed.detail) ||
+        (typeof parsed.error === "object" && parsed.error?.message) ||
+        (typeof parsed.error === "string" && parsed.error) ||
+        parsed.message;
+      const title = typeof parsed.title === "string" ? parsed.title : undefined;
+      if (detail && title) concise = `${title}: ${detail}`;
+      else if (detail) concise = detail;
+      else if (title) concise = title;
+    } catch {
+      // Keep original text if trailing fragment is not valid JSON
+    }
+  }
+
+  const withoutDupStatus = status
+    ? concise.replace(new RegExp(`^${status}\\s+`), "")
+    : concise;
+  const redacted = withoutDupStatus
+    .replace(/\b(nvapi|sk|AIza)-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]")
+    .slice(0, 260);
+  const statusPrefix = status ? `${status} ` : "";
+  const triedSuffix =
+    attemptedModels.length > 1
+      ? ` (tried fallback chain: ${attemptedModels.join(" -> ")})`
+      : "";
+
+  return `AI provider error (${provider}): ${statusPrefix}${redacted}${triedSuffix}`;
 }
 
 export interface RunModelTurnParams {
@@ -394,6 +522,7 @@ export async function runProviderTurn(
         baseURL: isNvidia
           ? env.nvidiaBaseUrl
           : env.openaiBaseUrl || undefined,
+        maxRetries: isNvidia ? 0 : 1,
       });
 
       const messages: OpenAI.ChatCompletionMessageParam[] = [
@@ -434,51 +563,87 @@ export async function runProviderTurn(
         }
       }
 
-      const completion = await client.chat.completions.create(
-        {
-          model:
-            params.model || (isNvidia ? env.nvidiaModel : env.openaiModel),
-          temperature: 0.2,
-          messages,
-          tools:
-            params.priorToolResults && params.priorToolResults.length > 0
-              ? undefined
-              : AI_TOOL_SPECS.map((spec) => ({
-                  type: "function",
-                  function: {
-                    name: spec.name,
-                    description: spec.description,
-                    parameters: spec.jsonSchema,
-                  },
-                })),
-        },
-        { signal: AbortSignal.timeout(25000) }
-      );
+      const toolsPayload =
+        params.priorToolResults && params.priorToolResults.length > 0
+          ? undefined
+          : AI_TOOL_SPECS.map((spec) => ({
+              type: "function" as const,
+              function: {
+                name: spec.name,
+                description: spec.description,
+                parameters: spec.jsonSchema,
+              },
+            }));
 
-      const msg = completion.choices[0]?.message;
-      const toolCalls: PlannedToolCall[] = (msg?.tool_calls ?? [])
-        .filter((tc) => tc.type === "function")
-        .map((tc) => {
-          let parsedArgs: Record<string, unknown> = {};
-          try {
-            parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<
-              string,
-              unknown
-            >;
-          } catch {
-            parsedArgs = {};
-          }
+      const requestedModel =
+        params.model || (isNvidia ? env.nvidiaModel : env.openaiModel);
+      const candidates = isNvidia
+        ? getNvidiaCandidateModels(requestedModel)
+        : [requestedModel];
+
+      const attemptedModels: string[] = [];
+      let lastError: unknown = null;
+
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidateModel = candidates[i]!;
+        attemptedModels.push(candidateModel);
+        try {
+          const completion = await client.chat.completions.create(
+            {
+              model: candidateModel,
+              temperature: 0.2,
+              messages,
+              tools: toolsPayload,
+            },
+            { signal: AbortSignal.timeout(isNvidia ? 14000 : 25000) }
+          );
+
+          const msg = completion.choices[0]?.message;
+          const toolCalls: PlannedToolCall[] = (msg?.tool_calls ?? [])
+            .filter((tc) => tc.type === "function")
+            .map((tc) => {
+              let parsedArgs: Record<string, unknown> = {};
+              try {
+                parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<
+                  string,
+                  unknown
+                >;
+              } catch {
+                parsedArgs = {};
+              }
+              return {
+                id: tc.id,
+                name: tc.function.name as AIToolName,
+                args: parsedArgs,
+              };
+            });
+
           return {
-            id: tc.id,
-            name: tc.function.name as AIToolName,
-            args: parsedArgs,
+            text: msg?.content ?? "",
+            toolCalls,
+            modelUsed: candidateModel,
           };
-        });
+        } catch (candidateErr) {
+          lastError = candidateErr;
+          if (isNvidia && isRetryableUpstreamError(candidateErr)) {
+            nvidiaCooldownUntil.set(candidateModel, Date.now() + MODEL_COOLDOWN_MS);
+            if (i < candidates.length - 1) {
+              continue;
+            }
+          }
+          break;
+        }
+      }
 
-      return {
-        text: msg?.content ?? "",
-        toolCalls,
-      };
+      if (params.priorToolResults && params.priorToolResults.length > 0) {
+        return {
+          text: summarizeToolResultsForReply(params.priorToolResults),
+          toolCalls: [],
+        };
+      }
+      throw new Error(
+        formatProviderErrorMessage(params.provider, lastError, attemptedModels)
+      );
     }
 
     if (params.provider === "anthropic") {
@@ -601,8 +766,9 @@ export async function runProviderTurn(
         toolCalls: [],
       };
     }
-    const reason =
-      err instanceof Error ? err.message : "LLM provider call failed";
-    throw new Error(`AI provider error (${params.provider}): ${reason}`);
+    if (err instanceof Error && err.message.startsWith("AI provider error (")) {
+      throw err;
+    }
+    throw new Error(formatProviderErrorMessage(params.provider, err));
   }
 }

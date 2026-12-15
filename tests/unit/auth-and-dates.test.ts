@@ -98,19 +98,23 @@ describe("Phase 1: Cryptographic verification and RBAC", () => {
   it("reports NVIDIA NIM and Telegram Bot readiness cleanly without leaking secrets", () => {
     const prevProvider = process.env.AI_PROVIDER;
     const prevNvidia = process.env.NVIDIA_API_KEY;
+    const prevNvidiaModel = process.env.NVIDIA_MODEL;
     const prevTgApiId = process.env.TELEGRAM_API_ID;
     const prevTgHash = process.env.TELEGRAM_API_HASH;
     process.env.AI_PROVIDER = "nvidia";
     process.env.NVIDIA_API_KEY = "nvapi-unit-test";
+    delete process.env.NVIDIA_MODEL;
     process.env.TELEGRAM_API_ID = "12345678";
     process.env.TELEGRAM_API_HASH = "test-hash";
     const health = getIntegrationHealth();
     expect(health.aiProvider).toBe("nvidia");
     expect(health.aiProviderConfigured).toBe(true);
-    expect(health.aiModel).toBe("nvidia/nemotron-3-ultra-550b-a55b");
+    expect(health.aiModel).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
     expect(health.telegramMtprotoConfigured).toBe(true);
     process.env.AI_PROVIDER = prevProvider;
     process.env.NVIDIA_API_KEY = prevNvidia;
+    if (prevNvidiaModel === undefined) delete process.env.NVIDIA_MODEL;
+    else process.env.NVIDIA_MODEL = prevNvidiaModel;
     if (prevTgApiId === undefined) delete process.env.TELEGRAM_API_ID;
     else process.env.TELEGRAM_API_ID = prevTgApiId;
     if (prevTgHash === undefined) delete process.env.TELEGRAM_API_HASH;

@@ -1,3 +1,5 @@
+export const DEFAULT_NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
+
 export type AIProviderName =
   | "mock"
   | "openai"
@@ -232,9 +234,7 @@ export function getServerEnv(): ServerEnvConfig {
   const nvidiaBaseUrl =
     cleanEnv(process.env.NVIDIA_BASE_URL) ||
     "https://integrate.api.nvidia.com/v1";
-  const nvidiaModel =
-    cleanEnv(process.env.NVIDIA_MODEL) ||
-    "nvidia/nemotron-3-ultra-550b-a55b";
+  const nvidiaModel = cleanEnv(process.env.NVIDIA_MODEL) || DEFAULT_NVIDIA_MODEL;
 
   const aiProviderConfigured =
     (aiProvider === "openai" && !isPlaceholder(openaiApiKey)) ||

@@ -186,6 +186,7 @@ export async function runAssistantTurn(params: {
     history,
     userMessage,
   });
+  let effectiveModelUsed = firstTurn.modelUsed || modelUsed;
 
   const toolResults: ToolExecutionResult[] = [];
   if (firstTurn.toolCalls.length > 0) {
@@ -207,13 +208,16 @@ export async function runAssistantTurn(params: {
   if (toolResults.length > 0) {
     const secondTurn = await runProviderTurn({
       provider: providerUsed,
-      model: modelUsed,
+      model: effectiveModelUsed,
       systemPrompt,
       history,
       userMessage,
       priorToolCalls: firstTurn.toolCalls.slice(0, 5),
       priorToolResults: toolResults,
     });
+    if (secondTurn.modelUsed) {
+      effectiveModelUsed = secondTurn.modelUsed;
+    }
     replyText =
       secondTurn.text.trim() ||
       toolResults.map((r) => r.message).join("\n");
@@ -251,6 +255,6 @@ export async function runAssistantTurn(params: {
     toolResults,
     knowledgeCitations,
     providerUsed,
-    modelUsed,
+    modelUsed: effectiveModelUsed,
   };
 }
