@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formatTelegramPlainText } from "@/lib/ai/format";
 import type { TelegramContact } from "@/lib/domain/types";
 import { getServerEnv } from "@/lib/env";
 import { recordActionLog } from "@/lib/services/audit";
@@ -169,6 +170,10 @@ export async function sendTelegramMessage(
     };
   }
 
+  const outboundText = params.parseMode
+    ? params.body
+    : formatTelegramPlainText(params.body) || params.body;
+
   // Development Mock Mode (never claims live Telegram Bot API transmission)
   if (!env.telegramOutboundConfigured) {
     if (!env.telegramDevMock) {
@@ -198,7 +203,7 @@ export async function sendTelegramMessage(
         recipient_telegram_chat_id: contact.telegram_chat_id,
         channel: "telegram",
         message_type: "text",
-        body_preview: params.body.slice(0, 240),
+        body_preview: outboundText.slice(0, 240),
         provider_message_id: mockMessageId,
         status: "simulated_mock",
         delivery_mode: "mock",
@@ -245,7 +250,7 @@ export async function sendTelegramMessage(
   const endpoint = `https://api.telegram.org/bot${env.telegramBotToken}/sendMessage`;
   const payload = {
     chat_id: contact.telegram_chat_id,
-    text: params.body,
+    text: outboundText,
     disable_web_page_preview: true,
     ...(params.parseMode ? { parse_mode: params.parseMode } : {}),
   };
@@ -283,7 +288,7 @@ export async function sendTelegramMessage(
           recipient_telegram_chat_id: contact.telegram_chat_id,
           channel: "telegram",
           message_type: "text",
-          body_preview: params.body.slice(0, 240),
+          body_preview: outboundText.slice(0, 240),
           status: "failed",
           delivery_mode: "live",
           error_message: apiError,
@@ -323,7 +328,7 @@ export async function sendTelegramMessage(
         recipient_telegram_chat_id: contact.telegram_chat_id,
         channel: "telegram",
         message_type: "text",
-        body_preview: params.body.slice(0, 240),
+        body_preview: outboundText.slice(0, 240),
         provider_message_id: providerMessageId,
         status: "sent",
         delivery_mode: "live",
