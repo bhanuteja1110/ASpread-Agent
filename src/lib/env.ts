@@ -73,13 +73,121 @@ function isPlaceholder(value: string): boolean {
   );
 }
 
+const HOST_HEADER_PATTERN = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
+function normalizeOriginUrl(raw: string): string {
+  const trimmed = cleanEnv(raw);
+  if (!trimmed) return "";
+
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:\/|$)/i.test(
+          trimmed
+        )
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    return parsed.origin;
+  } catch {
+    return "";
+  }
+}
+
+function isLocalOrigin(origin: string): boolean {
+  if (!origin) return true;
+  try {
+    const { hostname } = new URL(origin);
+    return (
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1" ||
+      hostname === "[::1]" ||
+      hostname === "0.0.0.0"
+    );
+  } catch {
+    return true;
+  }
+}
+
+function getVercelOrigin(): string {
+  if (cleanEnv(process.env.VERCEL_ENV).toLowerCase() === "preview") {
+    return (
+      normalizeOriginUrl(process.env.VERCEL_URL ?? "") ||
+      normalizeOriginUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "")
+    );
+  }
+
+  return (
+    normalizeOriginUrl(process.env.VERCEL_PROJECT_PRODUCTION_URL ?? "") ||
+    normalizeOriginUrl(process.env.VERCEL_URL ?? "")
+  );
+}
+
+function getRequestOrigin(request?: Request): string {
+  if (!request) return "";
+
+  const rawHost =
+    cleanEnv(request.headers.get("x-forwarded-host")?.split(",")[0]) ||
+    cleanEnv(request.headers.get("host")?.split(",")[0]);
+
+  if (rawHost && HOST_HEADER_PATTERN.test(rawHost)) {
+    const rawProto = cleanEnv(
+      request.headers.get("x-forwarded-proto")?.split(",")[0]
+    ).toLowerCase();
+    const proto =
+      rawProto === "http" || rawProto === "https"
+        ? rawProto
+        : isLocalOrigin(`http://${rawHost}`)
+          ? "http"
+          : "https";
+    const headerOrigin = normalizeOriginUrl(`${proto}://${rawHost}`);
+    if (headerOrigin) return headerOrigin;
+  }
+
+  return normalizeOriginUrl(request.url);
+}
+
+/**
+ * Resolves the canonical public base URL (without trailing slash) for links
+ * such as one-time employee onboarding URLs and webhook callback URLs.
+ */
+export function resolveAppBaseUrl(request?: Request): string {
+  const configured = normalizeOriginUrl(process.env.NEXT_PUBLIC_APP_URL ?? "");
+  if (configured && !isLocalOrigin(configured)) {
+    return configured;
+  }
+
+  const vercelOrigin = getVercelOrigin();
+  if (vercelOrigin) {
+    return vercelOrigin;
+  }
+
+  const requestOrigin = getRequestOrigin(request);
+  if (requestOrigin && !isLocalOrigin(requestOrigin)) {
+    return requestOrigin;
+  }
+
+  if (typeof window !== "undefined") {
+    const browserOrigin = normalizeOriginUrl(window.location.origin);
+    if (browserOrigin && !isLocalOrigin(browserOrigin)) {
+      return browserOrigin;
+    }
+  }
+
+  return configured || requestOrigin || "http://localhost:3000";
+}
+
 export function getPublicEnv(): PublicEnvConfig {
   const supabaseUrl = cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const publishable =
     cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) ||
     cleanEnv(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-  const appUrl =
-    cleanEnv(process.env.NEXT_PUBLIC_APP_URL) || "http://localhost:3000";
+  const appUrl = resolveAppBaseUrl();
 
   const supabaseConfigured =
     !isPlaceholder(supabaseUrl) &&

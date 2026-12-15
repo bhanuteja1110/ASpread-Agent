@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { generateOpaqueToken, hashTokenSha256 } from "@/lib/auth/crypto";
 import { getProtectedRouteContext } from "@/lib/db/server-context";
 import { createInvitationSchema } from "@/lib/domain/schemas";
-import { getPublicEnv, getServerEnv } from "@/lib/env";
+import { getServerEnv, resolveAppBaseUrl } from "@/lib/env";
 import { apiErrorResponse, parseJsonBody } from "@/lib/http/responses";
 import { recordActionLog } from "@/lib/services/audit";
 
@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     const { actor, adminDb } = await getProtectedRouteContext("team:manage");
     const input = await parseJsonBody(request, createInvitationSchema);
     const serverEnv = getServerEnv();
-    const publicEnv = getPublicEnv();
+    const appBaseUrl = resolveAppBaseUrl(request);
 
     const rawToken = generateOpaqueToken(24);
     const tokenHash = hashTokenSha256(rawToken, serverEnv.inviteTokenSecret);
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
       inputSummary: { email: data.email, role: data.role },
     });
 
-    const inviteUrl = `${publicEnv.appUrl}/invite/${rawToken}`;
+    const inviteUrl = `${appBaseUrl}/invite/${rawToken}`;
     return NextResponse.json(
       { invitation: data, inviteUrl },
       { status: 201 }

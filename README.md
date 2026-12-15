@@ -161,5 +161,6 @@ Test coverage includes:
 
 1. Push the repository to a private Git repo (ensuring `.env.local` is untracked).
 2. Import the project into Vercel (`vercel.json` is configured with `bom1` Mumbai region and security headers including `Permissions-Policy: microphone=()`).
-3. Set all environment variables from `.env.example` in Vercel Project Settings (keep `SUPABASE_SECRET_KEY`, LLM API keys, Meta tokens, and `N8N_INTERNAL_WEBHOOK_SECRET` server-only).
-4. Deploy only after verifying live Supabase migrations, Meta webhook callback URL, and n8n webhook URLs with the owner's explicit approval.
+3. Set all environment variables from `.env.example` in Vercel Project Settings (including `NEXT_PUBLIC_APP_URL=https://aspread-agent.vercel.app`; keep `SUPABASE_SECRET_KEY`, LLM API keys, Meta tokens, and `N8N_INTERNAL_WEBHOOK_SECRET` server-only).
+4. In Supabase Dashboard -> **Authentication** -> **URL Configuration**, set Site URL to `https://aspread-agent.vercel.app` and add `https://aspread-agent.vercel.app/**` to Redirect URLs so onboarding and auth callbacks match your production domain.
+5. Deploy only after verifying live Supabase migrations, Meta webhook callback URL (`https://aspread-agent.vercel.app/api/webhooks/whatsapp`), and n8n webhook URLs with the owner's explicit approval.

@@ -19,7 +19,7 @@ import {
   requiresOwnerApproval,
   resolveAIToolPermission,
 } from "@/lib/auth/permissions";
-import { getIntegrationHealth } from "@/lib/env";
+import { getIntegrationHealth, resolveAppBaseUrl } from "@/lib/env";
 
 describe("Phase 1: IST date and UTC conversion", () => {
   it("formats UTC timestamps into Asia/Kolkata cleanly", () => {
@@ -102,5 +102,59 @@ describe("Phase 1: Cryptographic verification and RBAC", () => {
     expect(health.aiModel).toBe("nvidia/nemotron-3-ultra-550b-a55b");
     process.env.AI_PROVIDER = prevProvider;
     process.env.NVIDIA_API_KEY = prevNvidia;
+  });
+
+  it("resolves canonical production domain for onboarding links and webhooks", () => {
+    const prevAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+    const prevVercelEnv = process.env.VERCEL_ENV;
+    const prevVercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    const prevVercelUrl = process.env.VERCEL_URL;
+
+    try {
+      // 1. Explicit production domain overrides localhost request URL
+      process.env.NEXT_PUBLIC_APP_URL = "https://aspread-agent.vercel.app/";
+      delete process.env.VERCEL_ENV;
+      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+      delete process.env.VERCEL_URL;
+      const localReq = new Request("http://localhost:3000/api/team/invite");
+      expect(resolveAppBaseUrl(localReq)).toBe("https://aspread-agent.vercel.app");
+
+      // 2. Vercel production domain overrides localhost env default
+      process.env.NEXT_PUBLIC_APP_URL = "http://localhost:3000";
+      process.env.VERCEL_ENV = "production";
+      process.env.VERCEL_PROJECT_PRODUCTION_URL = "aspread-agent.vercel.app";
+      expect(resolveAppBaseUrl(localReq)).toBe("https://aspread-agent.vercel.app");
+
+      // 3. Proxy headers resolve live production domain when Vercel/app env are absent
+      delete process.env.VERCEL_ENV;
+      delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+      const proxiedReq = new Request("http://localhost:3000/api/team/invite", {
+        headers: {
+          "x-forwarded-host": "aspread-agent.vercel.app",
+          "x-forwarded-proto": "https",
+        },
+      });
+      expect(resolveAppBaseUrl(proxiedReq)).toBe("https://aspread-agent.vercel.app");
+
+      // 4. Rejects malformed host header values and stays on safe local fallback
+      const tamperedReq = new Request("http://localhost:3000/api/team/invite", {
+        headers: {
+          "x-forwarded-host": "evil.example/redirect?x=1",
+        },
+      });
+      expect(resolveAppBaseUrl(tamperedReq)).toBe("http://localhost:3000");
+    } finally {
+      if (prevAppUrl === undefined) delete process.env.NEXT_PUBLIC_APP_URL;
+      else process.env.NEXT_PUBLIC_APP_URL = prevAppUrl;
+
+      if (prevVercelEnv === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = prevVercelEnv;
+
+      if (prevVercelProd === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+      else process.env.VERCEL_PROJECT_PRODUCTION_URL = prevVercelProd;
+
+      if (prevVercelUrl === undefined) delete process.env.VERCEL_URL;
+      else process.env.VERCEL_URL = prevVercelUrl;
+    }
   });
 });
