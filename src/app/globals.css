@@ -284,15 +284,15 @@ body {
 }
 
 .animate-aspread-enter {
-  animation: aspreadEnter 360ms var(--ease-weighted) both;
+  animation: aspreadEnter 360ms var(--ease-weighted) backwards;
 }
 
 .animate-aspread-scale {
-  animation: aspreadScaleIn 280ms var(--ease-weighted) both;
+  animation: aspreadScaleIn 280ms var(--ease-weighted) backwards;
 }
 
 .animate-aspread-drawer {
-  animation: aspreadSlideLeft 320ms var(--ease-weighted) both;
+  animation: aspreadSlideLeft 320ms var(--ease-weighted) backwards;
 }
 
 .animate-aspread-shimmer {

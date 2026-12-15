@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   safeFetchJson,
@@ -79,5 +81,22 @@ describe("Production UI error handling and formatting helpers", () => {
     expect(formatActionName("tool.get_project")).toBe("Checked projects");
     expect(formatActionName("tool.create_task")).toBe("Created task");
     expect(formatActionName("telegram.send_live")).toBe("Sent Telegram alert");
+  });
+
+  it("portals drawers/modals to document.body and avoids sticky transform animation fill-modes", () => {
+    const overlaysSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/ui/overlays.tsx"),
+      "utf8"
+    );
+    const globalsCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/globals.css"),
+      "utf8"
+    );
+
+    expect(overlaysSrc).toContain("createPortal");
+    expect(overlaysSrc).toContain("document.body");
+    expect(overlaysSrc).toContain("100dvh");
+    expect(globalsCss).not.toMatch(/animate-aspread-(?:enter|scale|drawer)[\s\S]{0,120}\bboth\b/);
+    expect(globalsCss).not.toMatch(/animate-aspread-(?:enter|scale|drawer)[\s\S]{0,120}\bforwards\b/);
   });
 });
